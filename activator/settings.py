@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import json
+
+from activator.constants import DEFAULT_BASE_URL, DEFAULT_REFRESH_SECONDS, SETTINGS_FILE
+
+
+@dataclass
+class AppSettings:
+    base_url: str
+    auto_refresh: bool
+    refresh_seconds: int
+    window_geometry: str
+
+
+def load_settings() -> AppSettings:
+    settings_path = Path(SETTINGS_FILE)
+    data = {}
+    if settings_path.exists():
+        try:
+            data = json.loads(settings_path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    return AppSettings(
+        base_url=data.get("base_url", DEFAULT_BASE_URL),
+        auto_refresh=bool(data.get("auto_refresh", False)),
+        refresh_seconds=int(data.get("refresh_seconds", DEFAULT_REFRESH_SECONDS)),
+        window_geometry=data.get("window_geometry", ""),
+    )
+
+
+def save_settings(settings: AppSettings) -> None:
+    Path(SETTINGS_FILE).write_text(
+        json.dumps(settings.__dict__, indent=2, ensure_ascii=True),
+        encoding="utf-8",
+    )

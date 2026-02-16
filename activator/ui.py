@@ -1,0 +1,707 @@
+from __future__ import annotations
+
+import threading
+import tkinter as tk
+from tkinter import messagebox, ttk
+from typing import Dict, List, Optional
+
+from PIL import ImageTk
+
+from activator.api import ApiClient
+from activator.constants import APP_TITLE, DEFAULT_REFRESH_SECONDS
+from activator.qr import build_qr_photo
+from activator.settings import AppSettings, load_settings, save_settings
+from activator.theme import apply_theme
+
+
+def _parse_grade(value: str) -> Optional[int]:
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if not cleaned.isdigit():
+        return None
+    grade = int(cleaned)
+    if grade < 1 or grade > 7:
+        return None
+    return grade
+
+
+class ActivationProgramApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title(APP_TITLE)
+        self.root.minsize(1080, 720)
+
+        self._settings = load_settings()
+        if self._settings.window_geometry:
+            self.root.geometry(self._settings.window_geometry)
+
+        self.api = ApiClient(self._settings.base_url)
+
+        self.base_url_var = tk.StringVar(value=self._settings.base_url)
+        self.dni_var = tk.StringVar()
+        self.first_name_var = tk.StringVar()
+        self.last_name_var = tk.StringVar()
+        self.grade_var = tk.StringVar()
+        self.role_var = tk.StringVar(value="student")
+        self.search_var = tk.StringVar()
+        self.filter_var = tk.StringVar(value="Todos")
+        self.auto_refresh_var = tk.BooleanVar(value=self._settings.auto_refresh)
+        self.refresh_seconds_var = tk.StringVar(value=str(self._settings.refresh_seconds))
+
+        self.code_var = tk.StringVar(value="-")
+        self.expires_var = tk.StringVar(value="-")
+        self.qr_data_var = tk.StringVar(value="-")
+        self.status_var = tk.StringVar(value="Listo")
+        self.connection_var = tk.StringVar(value="Desconectado")
+
+        self.selected_id_var = tk.StringVar(value="-")
+        self.selected_dni_var = tk.StringVar(value="-")
+        self.selected_first_name_var = tk.StringVar(value="-")
+        self.selected_last_name_var = tk.StringVar(value="-")
+        self.selected_role_var = tk.StringVar(value="-")
+        self.selected_grade_var = tk.StringVar(value="-")
+        self.selected_active_var = tk.StringVar(value="-")
+        self.selected_account_var = tk.StringVar(value="-")
+        self.selected_device_var = tk.StringVar(value="-")
+        self.selected_activated_at_var = tk.StringVar(value="-")
+
+        self._qr_photo: Optional[ImageTk.PhotoImage] = None
+        self._users: Dict[int, dict] = {}
+        self._rows: Dict[int, str] = {}
+        self._auto_refresh_job: Optional[str] = None
+
+        self._build_styles()
+        self._build_ui()
+        self._bind_events()
+        self._toggle_grade_field()
+
+        if self.auto_refresh_var.get():
+            self._schedule_auto_refresh()
+
+    # -------------------- UI --------------------
+    def _build_styles(self) -> None:
+        style = ttk.Style()
+        self.colors = apply_theme(style)
+        self.root.configure(background=self.colors["bg"])
+
+    def _build_ui(self) -> None:
+        main = ttk.Frame(self.root, padding=18, style="App.TFrame")
+        main.pack(fill="both", expand=True)
+
+        header = tk.Frame(main, bg=self.colors["header"], height=70)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        tk.Label(
+            header,
+            text="Angel Guardian",
+            bg=self.colors["header"],
+            fg="white",
+            font=("Segoe UI", 18, "bold"),
+        ).pack(anchor="w", padx=16, pady=(10, 0))
+        tk.Label(
+            header,
+            text="Programador de activacion - Gestion de usuarios y codigos",
+            bg=self.colors["header"],
+            fg="#C7D2FE",
+            font=("Segoe UI", 10),
+        ).pack(anchor="w", padx=16)
+
+        conn = ttk.Frame(main, padding=14, style="Card.TFrame")
+        conn.pack(fill="x", pady=(12, 0))
+        ttk.Label(conn, text="Servidor API", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(conn, textvariable=self.connection_var, style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
+
+        ttk.Entry(conn, textvariable=self.base_url_var, width=42).grid(row=1, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(conn, text="Probar", style="Ghost.TButton", command=self._test_connection).grid(
+            row=1, column=1, sticky="w", padx=(8, 0), pady=(8, 0)
+        )
+        ttk.Button(conn, text="Guardar", style="Accent.TButton", command=self._save_settings).grid(
+            row=1, column=2, sticky="w", padx=(8, 0), pady=(8, 0)
+        )
+        ttk.Checkbutton(conn, text="Auto refrescar", variable=self.auto_refresh_var, command=self._toggle_auto_refresh).grid(
+            row=1, column=3, sticky="w", padx=(16, 0), pady=(8, 0)
+        )
+        ttk.Label(conn, text="cada", style="Muted.TLabel").grid(row=1, column=4, sticky="w", padx=(6, 0), pady=(8, 0))
+        ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
+        ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
+
+        create_panel = ttk.Frame(main, padding=14, style="Card.TFrame")
+        create_panel.pack(fill="x", pady=(12, 0))
+        ttk.Label(create_panel, text="Crear usuario", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(create_panel, text="Registra estudiantes o personal para generar codigos.", style="Muted.TLabel").grid(
+            row=1, column=0, columnspan=6, sticky="w", pady=(0, 6)
+        )
+
+        ttk.Label(create_panel, text="DNI").grid(row=2, column=0, sticky="w")
+        self.dni_entry = ttk.Entry(create_panel, textvariable=self.dni_var, width=18)
+        self.dni_entry.grid(row=3, column=0, sticky="w")
+
+        ttk.Label(create_panel, text="Nombre").grid(row=2, column=1, sticky="w", padx=(12, 0))
+        ttk.Entry(create_panel, textvariable=self.first_name_var, width=22).grid(row=3, column=1, sticky="w", padx=(12, 0))
+
+        ttk.Label(create_panel, text="Apellido").grid(row=2, column=2, sticky="w", padx=(12, 0))
+        ttk.Entry(create_panel, textvariable=self.last_name_var, width=22).grid(row=3, column=2, sticky="w", padx=(12, 0))
+
+        ttk.Label(create_panel, text="Rol").grid(row=2, column=3, sticky="w", padx=(12, 0))
+        ttk.Combobox(
+            create_panel,
+            textvariable=self.role_var,
+            values=["student", "staff"],
+            state="readonly",
+            width=12,
+        ).grid(row=3, column=3, sticky="w", padx=(12, 0))
+
+        self.grade_label = ttk.Label(create_panel, text="Año inicial")
+        self.grade_label.grid(row=2, column=4, sticky="w", padx=(12, 0))
+        self.grade_entry = ttk.Entry(create_panel, textvariable=self.grade_var, width=8)
+        self.grade_entry.grid(row=3, column=4, sticky="w", padx=(12, 0))
+        self.grade_hint = ttk.Label(create_panel, text="(1-7)", style="Muted.TLabel")
+        self.grade_hint.grid(row=3, column=5, sticky="w", padx=(4, 0))
+
+        ttk.Button(create_panel, text="Crear usuario", style="Accent.TButton", command=self._create_user).grid(
+            row=3, column=6, sticky="w", padx=(16, 0)
+        )
+
+        paned = ttk.Panedwindow(main, orient="horizontal")
+        paned.pack(fill="both", expand=True, pady=(12, 0))
+
+        left = ttk.Frame(paned, padding=12, style="Card.TFrame")
+        right = ttk.Frame(paned, padding=12, style="Card.TFrame")
+        paned.add(left, weight=3)
+        paned.add(right, weight=2)
+
+        self._build_user_list(left)
+        self._build_details_panel(right)
+
+        status = ttk.Frame(main, style="App.TFrame")
+        status.pack(fill="x", pady=(10, 0))
+        ttk.Label(status, textvariable=self.status_var, style="Status.TLabel").pack(anchor="w")
+
+    def _build_user_list(self, parent: ttk.Frame) -> None:
+        ttk.Label(parent, text="Usuarios", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(parent, text="Selecciona para ver detalles o generar QR.", style="Muted.TLabel").grid(
+            row=1, column=0, columnspan=6, sticky="w", pady=(0, 8)
+        )
+
+        search_frame = ttk.Frame(parent, style="Card.TFrame")
+        search_frame.grid(row=2, column=0, columnspan=6, sticky="ew")
+        ttk.Entry(search_frame, textvariable=self.search_var, width=30).pack(side="left")
+        ttk.Label(search_frame, text="Filtro:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+        ttk.Combobox(
+            search_frame,
+            textvariable=self.filter_var,
+            values=["Todos", "Activados", "Pendientes"],
+            state="readonly",
+            width=12,
+        ).pack(side="left")
+        ttk.Button(search_frame, text="Actualizar", style="Ghost.TButton", command=self._refresh_all).pack(
+            side="left", padx=(8, 0)
+        )
+
+        columns = (
+            "user_id",
+            "dni",
+            "first_name",
+            "last_name",
+            "role",
+            "initial_grade",
+            "activated",
+            "device_id",
+            "activated_at",
+        )
+        self.tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="browse")
+        self.tree.heading("user_id", text="ID")
+        self.tree.heading("dni", text="DNI")
+        self.tree.heading("first_name", text="Nombre")
+        self.tree.heading("last_name", text="Apellido")
+        self.tree.heading("role", text="Rol")
+        self.tree.heading("initial_grade", text="Año inicial")
+        self.tree.heading("activated", text="Activado")
+        self.tree.heading("device_id", text="Device")
+        self.tree.heading("activated_at", text="Fecha activacion")
+
+        self.tree.column("user_id", width=60, anchor="center")
+        self.tree.column("dni", width=90, anchor="center")
+        self.tree.column("first_name", width=140)
+        self.tree.column("last_name", width=140)
+        self.tree.column("role", width=80, anchor="center")
+        self.tree.column("initial_grade", width=80, anchor="center")
+        self.tree.column("activated", width=90, anchor="center")
+        self.tree.column("device_id", width=90, anchor="center")
+        self.tree.column("activated_at", width=160)
+
+        self.tree.tag_configure("ok", background="#E8F7F1")
+        self.tree.tag_configure("pending", background="#FDF4E5")
+
+        scrollbar = ttk.Scrollbar(parent, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set)
+
+        self.tree.grid(row=3, column=0, columnspan=5, sticky="nsew", pady=(8, 0))
+        scrollbar.grid(row=3, column=5, sticky="ns", pady=(8, 0))
+
+        actions = ttk.Frame(parent, style="Card.TFrame")
+        actions.grid(row=4, column=0, columnspan=5, sticky="ew", pady=(8, 0))
+        self.refresh_btn = ttk.Button(actions, text="Refrescar todo", style="Ghost.TButton", command=self._refresh_all)
+        self.refresh_btn.pack(side="left")
+        self.edit_btn = ttk.Button(actions, text="Editar", style="Ghost.TButton", command=self._open_edit_dialog)
+        self.edit_btn.pack(side="left", padx=(8, 0))
+        self.delete_btn = ttk.Button(actions, text="Desactivar", style="Ghost.TButton", command=self._deactivate_user)
+        self.delete_btn.pack(side="left", padx=(8, 0))
+
+        parent.rowconfigure(3, weight=1)
+        parent.columnconfigure(0, weight=1)
+
+    def _build_details_panel(self, parent: ttk.Frame) -> None:
+        ttk.Label(parent, text="Detalle de usuario", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(parent, text="Usa este panel para generar o reactivar codigos.", style="Muted.TLabel").pack(
+            anchor="w", pady=(0, 8)
+        )
+
+        card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        card.pack(fill="x")
+
+        self._detail_line(card, "ID", self.selected_id_var, 0)
+        self._detail_line(card, "DNI", self.selected_dni_var, 1)
+        self._detail_line(card, "Nombre", self.selected_first_name_var, 2)
+        self._detail_line(card, "Apellido", self.selected_last_name_var, 3)
+        self._detail_line(card, "Rol", self.selected_role_var, 4)
+        self._detail_line(card, "Grado inicial", self.selected_grade_var, 5)
+        self._detail_line(card, "Cuenta activa", self.selected_account_var, 6)
+        self._detail_line(card, "Activado", self.selected_active_var, 7)
+        self._detail_line(card, "Device ID", self.selected_device_var, 8)
+        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 9)
+
+        button_row = ttk.Frame(parent, style="Card.TFrame")
+        button_row.pack(fill="x", pady=(8, 0))
+        self.generate_btn = ttk.Button(button_row, text="Generar QR", style="Accent.TButton", command=self._generate_code)
+        self.generate_btn.pack(side="left")
+        self.clear_btn = ttk.Button(button_row, text="Limpiar QR", style="Ghost.TButton", command=self._clear_qr)
+        self.clear_btn.pack(side="left", padx=(8, 0))
+
+        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+
+        ttk.Label(parent, text="QR actual", style="Section.TLabel").pack(anchor="w")
+        qr_card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        qr_card.pack(fill="both", expand=True)
+
+        ttk.Label(qr_card, text="Codigo", style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(
+            qr_card,
+            textvariable=self.code_var,
+            font=("Segoe UI", 16, "bold"),
+            background=self.colors["card"],
+        ).pack(anchor="w")
+
+        ttk.Label(qr_card, text="Expira", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
+        ttk.Label(qr_card, textvariable=self.expires_var, background=self.colors["card"]).pack(anchor="w")
+
+        ttk.Label(qr_card, text="QR data", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
+        ttk.Label(
+            qr_card,
+            textvariable=self.qr_data_var,
+            wraplength=320,
+            justify="left",
+            background=self.colors["card"],
+        ).pack(anchor="w")
+
+        ttk.Label(qr_card, text="QR Code", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
+        self.qr_label = ttk.Label(qr_card, background=self.colors["card"])
+        self.qr_label.pack(anchor="w", pady=(4, 0))
+
+    def _detail_line(self, parent: ttk.Frame, label: str, var: tk.StringVar, row: int) -> None:
+        ttk.Label(parent, text=label, style="Muted.TLabel").grid(row=row, column=0, sticky="w")
+        ttk.Label(parent, textvariable=var).grid(row=row, column=1, sticky="w", padx=(12, 0))
+        parent.columnconfigure(1, weight=1)
+
+    def _bind_events(self) -> None:
+        self.tree.bind("<<TreeviewSelect>>", self._on_select_user)
+        self.tree.bind("<Double-1>", lambda _e: self._generate_code())
+        self.search_var.trace_add("write", lambda *_: self._render_user_list())
+        self.filter_var.trace_add("write", lambda *_: self._render_user_list())
+        self.role_var.trace_add("write", lambda *_: self._toggle_grade_field())
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+
+    def _toggle_grade_field(self) -> None:
+        is_student = self.role_var.get().strip().lower() == "student"
+        state = "normal" if is_student else "disabled"
+        self.grade_entry.configure(state=state)
+        if is_student:
+            self.grade_label.grid()
+            self.grade_entry.grid()
+            self.grade_hint.grid()
+        else:
+            self.grade_label.grid_remove()
+            self.grade_entry.grid_remove()
+            self.grade_hint.grid_remove()
+            self.grade_var.set("")
+
+    # -------------------- Settings --------------------
+    def _save_settings(self) -> None:
+        try:
+            refresh_seconds = int(self.refresh_seconds_var.get().strip())
+        except ValueError:
+            refresh_seconds = DEFAULT_REFRESH_SECONDS
+        if refresh_seconds <= 0:
+            refresh_seconds = DEFAULT_REFRESH_SECONDS
+
+        settings = AppSettings(
+            base_url=self.base_url_var.get().strip() or self._settings.base_url,
+            auto_refresh=self.auto_refresh_var.get(),
+            refresh_seconds=refresh_seconds,
+            window_geometry=self.root.winfo_geometry(),
+        )
+        save_settings(settings)
+        self._settings = settings
+        self.api.set_base_url(settings.base_url)
+        self._set_status("Configuracion guardada.")
+
+    def _on_close(self) -> None:
+        self._save_settings()
+        self.root.destroy()
+
+    def _toggle_auto_refresh(self) -> None:
+        if self.auto_refresh_var.get():
+            self._schedule_auto_refresh()
+        else:
+            self._cancel_auto_refresh()
+
+    # -------------------- Background tasks --------------------
+    def _run_task(self, label: str, func, on_success=None) -> None:
+        self._set_status(label)
+        self._set_buttons_state("disabled")
+
+        def task() -> None:
+            try:
+                result = func()
+            except Exception as exc:  # pragma: no cover - UI feedback
+                self.root.after(0, lambda exc=exc: self._on_task_error(label, exc))
+                return
+            self.root.after(0, lambda: self._on_task_success(label, result, on_success))
+
+        threading.Thread(target=task, daemon=True).start()
+
+    def _on_task_success(self, label: str, result, on_success=None) -> None:
+        self._set_buttons_state("normal")
+        self._set_status(f"{label} - OK")
+        if on_success:
+            on_success(result)
+
+    def _on_task_error(self, label: str, exc: Exception) -> None:
+        self._set_buttons_state("normal")
+        self._set_status(f"{label} - Error: {exc}")
+        messagebox.showerror("Error", str(exc))
+
+    def _set_buttons_state(self, state: str) -> None:
+        for btn in (self.refresh_btn, self.edit_btn, self.delete_btn, self.generate_btn, self.clear_btn):
+            btn.configure(state=state)
+
+    def _set_status(self, text: str) -> None:
+        self.status_var.set(text)
+
+    # -------------------- Actions --------------------
+    def _test_connection(self) -> None:
+        def task():
+            self.api.set_base_url(self.base_url_var.get().strip())
+            self.api.test_connection()
+            return True
+
+        def on_success(_):
+            self.connection_var.set("Conectado")
+
+        self._run_task("Probando conexion", task, on_success)
+
+    def _create_user(self) -> None:
+        dni = self.dni_var.get().strip()
+        first_name = self.first_name_var.get().strip()
+        last_name = self.last_name_var.get().strip()
+        role = self.role_var.get().strip()
+        grade = _parse_grade(self.grade_var.get())
+
+        if not dni or not first_name or not last_name:
+            messagebox.showwarning("Datos requeridos", "Completa DNI, nombre y apellido.")
+            return
+        if role == "student" and grade is None:
+            messagebox.showwarning("Año requerido", "El año debe ser un número entre 1 y 7.")
+            return
+
+        def task():
+            payload = {
+                "dni": dni,
+                "first_name": first_name,
+                "last_name": last_name,
+                "role": role,
+                "initial_grade": grade,
+            }
+            return self.api.post("/api/users", payload)
+
+        def on_success(response):
+            user_id = response.get("data", {}).get("user_id")
+            if not user_id:
+                raise RuntimeError("Respuesta sin user_id")
+            self.dni_var.set("")
+            self.first_name_var.set("")
+            self.last_name_var.set("")
+            self.grade_var.set("")
+            self._refresh_user(user_id)
+
+        self._run_task("Creando usuario", task, on_success)
+
+    def _refresh_user(self, user_id: int) -> None:
+        def task():
+            return self.api.get(f"/api/users/{user_id}")
+
+        def on_success(response):
+            data = response.get("data", {})
+            if not data:
+                return
+            self._users[user_id] = data
+            self._render_user_list()
+            if self._selected_user_id() == user_id:
+                self._populate_selected(user_id)
+
+        self._run_task("Actualizando usuario", task, on_success)
+
+    def _refresh_all(self) -> None:
+        def task():
+            return self.api.get("/api/users")
+
+        def on_success(response):
+            items = response.get("data", {}).get("items", [])
+            self._users = {item["user_id"]: item for item in items}
+            self._render_user_list()
+
+        self._run_task("Actualizando lista", task, on_success)
+
+    def _generate_code(self) -> None:
+        user_id = self._selected_user_id()
+        if user_id is None:
+            messagebox.showinfo("Seleccionar", "Selecciona un usuario en la lista.")
+            return
+
+        user = self._users.get(user_id, {})
+        if user.get("activated"):
+            confirm = messagebox.askyesno(
+                "Usuario activado",
+                "Este usuario ya esta activado. Deseas generar un nuevo QR?",
+            )
+            if not confirm:
+                return
+
+        def task():
+            return self.api.post(f"/api/users/{user_id}/activation", {})
+
+        def on_success(response):
+            data = response.get("data", {})
+            code = data.get("code")
+            expires = data.get("expires_at", "-")
+            if not code:
+                raise RuntimeError("Respuesta sin codigo")
+            qr_data = data.get("qr_data") or f"angelguardian://activate?user={user_id}&code={code}"
+
+            self.code_var.set(code)
+            self.expires_var.set(expires)
+            self.qr_data_var.set(qr_data)
+            self._render_qr(qr_data)
+
+        self._run_task("Generando codigo", task, on_success)
+
+    def _clear_qr(self) -> None:
+        self.code_var.set("-")
+        self.expires_var.set("-")
+        self.qr_data_var.set("-")
+        self.qr_label.configure(image="")
+        self._qr_photo = None
+
+    def _open_edit_dialog(self) -> None:
+        user_id = self._selected_user_id()
+        if user_id is None:
+            messagebox.showinfo("Seleccionar", "Selecciona un usuario.")
+            return
+
+        user = self._users.get(user_id, {})
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Editar usuario")
+        dialog.resizable(False, False)
+
+        dni_var = tk.StringVar(value=user.get("dni", ""))
+        first_name_var = tk.StringVar(value=user.get("first_name", ""))
+        last_name_var = tk.StringVar(value=user.get("last_name", ""))
+        role_var = tk.StringVar(value=user.get("role", "student"))
+        grade_var = tk.StringVar(value=str(user.get("initial_grade") or ""))
+        active_var = tk.BooleanVar(value=bool(user.get("active", True)))
+
+        ttk.Label(dialog, text="DNI").grid(row=0, column=0, sticky="w", padx=12, pady=(12, 0))
+        ttk.Entry(dialog, textvariable=dni_var, width=22).grid(row=1, column=0, padx=12)
+
+        ttk.Label(dialog, text="Nombre").grid(row=2, column=0, sticky="w", padx=12, pady=(8, 0))
+        ttk.Entry(dialog, textvariable=first_name_var, width=22).grid(row=3, column=0, padx=12)
+
+        ttk.Label(dialog, text="Apellido").grid(row=4, column=0, sticky="w", padx=12, pady=(8, 0))
+        ttk.Entry(dialog, textvariable=last_name_var, width=22).grid(row=5, column=0, padx=12)
+
+        ttk.Label(dialog, text="Rol").grid(row=6, column=0, sticky="w", padx=12, pady=(8, 0))
+        role_combo = ttk.Combobox(dialog, textvariable=role_var, values=["student", "staff"], state="readonly")
+        role_combo.grid(row=7, column=0, padx=12)
+
+        ttk.Label(dialog, text="Año inicial").grid(row=8, column=0, sticky="w", padx=12, pady=(8, 0))
+        grade_entry = ttk.Entry(dialog, textvariable=grade_var, width=8)
+        grade_entry.grid(row=9, column=0, padx=12, sticky="w")
+        ttk.Label(dialog, text="(1-7)", style="Muted.TLabel").grid(row=9, column=0, sticky="e", padx=(0, 12))
+
+        ttk.Checkbutton(dialog, text="Cuenta activa", variable=active_var).grid(
+            row=10, column=0, sticky="w", padx=12, pady=(8, 0)
+        )
+
+        def toggle_grade(*_args):
+            is_student = role_var.get().strip().lower() == "student"
+            grade_entry.configure(state="normal" if is_student else "disabled")
+            if not is_student:
+                grade_var.set("")
+
+        role_combo.bind("<<ComboboxSelected>>", toggle_grade)
+        toggle_grade()
+
+        def save():
+            grade_value = _parse_grade(grade_var.get())
+            if role_var.get().strip().lower() == "student" and grade_value is None:
+                messagebox.showwarning("Año requerido", "El año debe ser un número entre 1 y 7.")
+                return
+
+            payload = {
+                "dni": dni_var.get().strip(),
+                "first_name": first_name_var.get().strip(),
+                "last_name": last_name_var.get().strip(),
+                "role": role_var.get().strip(),
+                "initial_grade": grade_value,
+                "active": active_var.get(),
+            }
+
+            def task():
+                return self.api.patch(f"/api/users/{user_id}", payload)
+
+            def on_success(_):
+                dialog.destroy()
+                self._refresh_user(user_id)
+
+            self._run_task("Actualizando usuario", task, on_success)
+
+        ttk.Button(dialog, text="Guardar", style="Accent.TButton", command=save).grid(
+            row=11, column=0, padx=12, pady=12
+        )
+
+    def _deactivate_user(self) -> None:
+        user_id = self._selected_user_id()
+        if user_id is None:
+            messagebox.showinfo("Seleccionar", "Selecciona un usuario.")
+            return
+        confirm = messagebox.askyesno("Desactivar", "Deseas desactivar este usuario?")
+        if not confirm:
+            return
+
+        def task():
+            return self.api.delete(f"/api/users/{user_id}")
+
+        def on_success(_):
+            self._refresh_user(user_id)
+
+        self._run_task("Desactivando usuario", task, on_success)
+
+    # -------------------- Helpers --------------------
+    def _on_select_user(self, _event=None) -> None:
+        user_id = self._selected_user_id()
+        if user_id is None:
+            return
+        self._populate_selected(user_id)
+
+    def _populate_selected(self, user_id: int) -> None:
+        user = self._users.get(user_id, {})
+        self.selected_id_var.set(str(user.get("user_id", "-")))
+        self.selected_dni_var.set(user.get("dni", "-"))
+        self.selected_first_name_var.set(user.get("first_name", "-"))
+        self.selected_last_name_var.set(user.get("last_name", "-"))
+        self.selected_role_var.set(user.get("role", "-"))
+        grade = user.get("initial_grade")
+        self.selected_grade_var.set(str(grade) if grade is not None else "-")
+        self.selected_account_var.set("Si" if user.get("active") else "No")
+        self.selected_active_var.set("Si" if user.get("activated") else "No")
+        self.selected_device_var.set(str(user.get("device_id") or "-"))
+        self.selected_activated_at_var.set(user.get("activated_at") or "-")
+
+        if user.get("activated"):
+            self._clear_qr()
+            self._set_status("Usuario ya activado. Usa 'Generar QR' para reactivar.")
+
+    def _selected_user_id(self) -> Optional[int]:
+        selection = self.tree.selection()
+        if not selection:
+            return None
+        item_id = selection[0]
+        values = self.tree.item(item_id, "values")
+        if not values:
+            return None
+        try:
+            return int(values[0])
+        except (TypeError, ValueError):
+            return None
+
+    def _render_user_list(self) -> None:
+        search = self.search_var.get().strip().lower()
+        filter_mode = self.filter_var.get()
+
+        self.tree.delete(*self.tree.get_children())
+        self._rows.clear()
+
+        users: List[dict] = list(self._users.values())
+        for user in users:
+            if search:
+                haystack = (
+                    f"{user.get('user_id')} {user.get('dni','')} {user.get('first_name','')} "
+                    f"{user.get('last_name','')} {user.get('role','')}"
+                ).lower()
+                if search not in haystack:
+                    continue
+            activated = bool(user.get("activated"))
+            if filter_mode == "Activados" and not activated:
+                continue
+            if filter_mode == "Pendientes" and activated:
+                continue
+
+            grade_value = user.get("initial_grade")
+            row_values = (
+                user.get("user_id", "-"),
+                user.get("dni", "-"),
+                user.get("first_name", "-"),
+                user.get("last_name", "-"),
+                user.get("role", "-"),
+                str(grade_value) if grade_value is not None else "-",
+                "Si" if activated else "No",
+                user.get("device_id") or "-",
+                user.get("activated_at") or "-",
+            )
+            tag = "ok" if activated else "pending"
+            row_id = self.tree.insert("", "end", values=row_values, tags=(tag,))
+            self._rows[user.get("user_id")] = row_id
+
+    def _render_qr(self, qr_data: str) -> None:
+        self._qr_photo = build_qr_photo(qr_data)
+        self.qr_label.configure(image=self._qr_photo)
+
+    def _schedule_auto_refresh(self) -> None:
+        self._cancel_auto_refresh()
+        try:
+            seconds = int(self.refresh_seconds_var.get() or DEFAULT_REFRESH_SECONDS)
+        except ValueError:
+            seconds = DEFAULT_REFRESH_SECONDS
+        interval = max(5, seconds) * 1000
+
+        def tick():
+            self._refresh_all()
+            self._auto_refresh_job = self.root.after(interval, tick)
+
+        self._auto_refresh_job = self.root.after(interval, tick)
+
+    def _cancel_auto_refresh(self) -> None:
+        if self._auto_refresh_job:
+            self.root.after_cancel(self._auto_refresh_job)
+            self._auto_refresh_job = None
