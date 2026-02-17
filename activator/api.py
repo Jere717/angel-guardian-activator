@@ -42,6 +42,15 @@ class ApiClient:
 
     @staticmethod
     def _parse_response(resp: requests.Response) -> dict:
+        if resp.status_code == 204:
+            return {"status": "success", "data": {}}
+
+        text = (resp.text or "").strip()
+        if not text:
+            if resp.status_code >= 400:
+                raise RuntimeError(f"Respuesta vacia ({resp.status_code}).")
+            return {"status": "success", "data": {}}
+
         try:
             data = resp.json()
         except json.JSONDecodeError:

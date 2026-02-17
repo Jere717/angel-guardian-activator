@@ -5,16 +5,19 @@ from tkinter import ttk
 
 def apply_theme(style: ttk.Style) -> dict:
     colors = {
-        "bg": "#F4F6F9",
+        "bg": "#EEF2F7",
         "card": "#FFFFFF",
-        "accent": "#1E5AA8",
-        "accent_dark": "#16457F",
-        "text": "#1F2937",
-        "muted": "#6B7280",
-        "success": "#1B9C85",
+        "card_alt": "#F8FAFC",
+        "accent": "#2563EB",
+        "accent_dark": "#1D4ED8",
+        "accent_soft": "#DBEAFE",
+        "text": "#0F172A",
+        "muted": "#64748B",
+        "success": "#16A34A",
         "warning": "#F59E0B",
-        "danger": "#E74C3C",
-        "header": "#0F2540",
+        "danger": "#EF4444",
+        "header": "#0B1B33",
+        "border": "#E2E8F0",
     }
 
     style.theme_use("clam")
@@ -45,10 +48,36 @@ def apply_theme(style: ttk.Style) -> dict:
         font=("Segoe UI", 9),
     )
     style.configure(
+        "TLabel",
+        background=colors["card"],
+        foreground=colors["text"],
+        font=("Segoe UI", 9),
+    )
+    style.configure(
+        "TEntry",
+        foreground=colors["text"],
+        fieldbackground=colors["card"],
+        bordercolor=colors["border"],
+        padding=6,
+    )
+    style.configure(
+        "TCombobox",
+        foreground=colors["text"],
+        fieldbackground=colors["card"],
+        bordercolor=colors["border"],
+        padding=6,
+    )
+    style.configure(
+        "TCheckbutton",
+        background=colors["card"],
+        foreground=colors["text"],
+    )
+    style.configure(
         "Accent.TButton",
         background=colors["accent"],
         foreground="white",
         font=("Segoe UI Semibold", 10),
+        padding=(12, 6),
     )
     style.map(
         "Accent.TButton",
@@ -59,6 +88,14 @@ def apply_theme(style: ttk.Style) -> dict:
         background=colors["card"],
         foreground=colors["accent"],
         font=("Segoe UI Semibold", 10),
+        borderwidth=1,
+        padding=(12, 6),
+        relief="ridge",
+    )
+    style.map(
+        "Ghost.TButton",
+        background=[("active", colors["accent_soft"])],
+        foreground=[("active", colors["accent_dark"])],
     )
     style.configure(
         "Status.TLabel",
@@ -66,7 +103,25 @@ def apply_theme(style: ttk.Style) -> dict:
         foreground=colors["muted"],
         font=("Segoe UI", 9),
     )
-    style.configure("Treeview", font=("Segoe UI", 9), rowheight=26)
-    style.configure("Treeview.Heading", font=("Segoe UI Semibold", 9))
+    style.configure(
+        "Treeview",
+        background=colors["card"],
+        fieldbackground=colors["card"],
+        foreground=colors["text"],
+        font=("Segoe UI", 9),
+        rowheight=28,
+        bordercolor=colors["border"],
+    )
+    style.configure(
+        "Treeview.Heading",
+        background=colors["card_alt"],
+        foreground=colors["text"],
+        font=("Segoe UI Semibold", 9),
+    )
+    style.map(
+        "Treeview",
+        background=[("selected", colors["accent"])],
+        foreground=[("selected", "white")],
+    )
 
     return colors

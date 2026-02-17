@@ -167,12 +167,13 @@ class ActivationProgramApp:
         paned.pack(fill="both", expand=True, pady=(12, 0))
 
         left = ttk.Frame(paned, padding=12, style="Card.TFrame")
-        right = ttk.Frame(paned, padding=12, style="Card.TFrame")
+        right = ttk.Frame(paned, style="Card.TFrame")
         paned.add(left, weight=3)
         paned.add(right, weight=2)
 
         self._build_user_list(left)
-        self._build_details_panel(right)
+        right_body = self._build_scrollable_panel(right)
+        self._build_details_panel(right_body)
 
         status = ttk.Frame(main, style="App.TFrame")
         status.pack(fill="x", pady=(10, 0))
@@ -231,8 +232,8 @@ class ActivationProgramApp:
         self.tree.column("device_id", width=90, anchor="center")
         self.tree.column("activated_at", width=160)
 
-        self.tree.tag_configure("ok", background="#E8F7F1")
-        self.tree.tag_configure("pending", background="#FDF4E5")
+        self.tree.tag_configure("ok", background="#ECFDF3")
+        self.tree.tag_configure("pending", background="#FEF3C7")
 
         scrollbar = ttk.Scrollbar(parent, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -246,11 +247,54 @@ class ActivationProgramApp:
         self.refresh_btn.pack(side="left")
         self.edit_btn = ttk.Button(actions, text="Editar", style="Ghost.TButton", command=self._open_edit_dialog)
         self.edit_btn.pack(side="left", padx=(8, 0))
-        self.delete_btn = ttk.Button(actions, text="Desactivar", style="Ghost.TButton", command=self._deactivate_user)
+        self.delete_btn = ttk.Button(actions, text="Eliminar", style="Ghost.TButton", command=self._delete_user)
         self.delete_btn.pack(side="left", padx=(8, 0))
 
         parent.rowconfigure(3, weight=1)
         parent.columnconfigure(0, weight=1)
+
+    def _build_scrollable_panel(self, parent: ttk.Frame) -> ttk.Frame:
+        canvas = tk.Canvas(parent, bg=self.colors["card"], highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        body = ttk.Frame(canvas, padding=12, style="Card.TFrame")
+        window_id = canvas.create_window((0, 0), window=body, anchor="nw")
+
+        def on_body_configure(_event):
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def on_canvas_configure(event):
+            canvas.itemconfigure(window_id, width=event.width)
+
+        body.bind("<Configure>", on_body_configure)
+        canvas.bind("<Configure>", on_canvas_configure)
+
+        def on_mousewheel(event):
+            if event.delta:
+                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+            elif event.num == 4:
+                canvas.yview_scroll(-3, "units")
+            elif event.num == 5:
+                canvas.yview_scroll(3, "units")
+
+        def bind_wheel(_event):
+            canvas.bind_all("<MouseWheel>", on_mousewheel)
+            canvas.bind_all("<Button-4>", on_mousewheel)
+            canvas.bind_all("<Button-5>", on_mousewheel)
+
+        def unbind_wheel(_event):
+            canvas.unbind_all("<MouseWheel>")
+            canvas.unbind_all("<Button-4>")
+            canvas.unbind_all("<Button-5>")
+
+        canvas.bind("<Enter>", bind_wheel)
+        canvas.bind("<Leave>", unbind_wheel)
+
+        return body
 
     def _build_details_panel(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text="Detalle de usuario", style="Section.TLabel").pack(anchor="w")
@@ -306,8 +350,9 @@ class ActivationProgramApp:
         ).pack(anchor="w")
 
         ttk.Label(qr_card, text="QR Code", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
-        self.qr_label = ttk.Label(qr_card, background=self.colors["card"])
+        self.qr_label = tk.Label(qr_card, background=self.colors["card"], foreground=self.colors["muted"])
         self.qr_label.pack(anchor="w", pady=(4, 0))
+        self._clear_qr()
 
     def _detail_line(self, parent: ttk.Frame, label: str, var: tk.StringVar, row: int) -> None:
         ttk.Label(parent, text=label, style="Muted.TLabel").grid(row=row, column=0, sticky="w")
@@ -510,7 +555,8 @@ class ActivationProgramApp:
         self.code_var.set("-")
         self.expires_var.set("-")
         self.qr_data_var.set("-")
-        self.qr_label.configure(image="")
+        self.qr_label.configure(image="", text="Sin QR disponible")
+        self.qr_label.image = None
         self._qr_photo = None
 
     def _open_edit_dialog(self) -> None:
@@ -590,12 +636,15 @@ class ActivationProgramApp:
             row=11, column=0, padx=12, pady=12
         )
 
-    def _deactivate_user(self) -> None:
+    def _delete_user(self) -> None:
         user_id = self._selected_user_id()
         if user_id is None:
             messagebox.showinfo("Seleccionar", "Selecciona un usuario.")
             return
-        confirm = messagebox.askyesno("Desactivar", "Deseas desactivar este usuario?")
+        confirm = messagebox.askyesno(
+            "Eliminar usuario",
+            "Esta accion borra el usuario de la BD. Deseas continuar?",
+        )
         if not confirm:
             return
 
@@ -603,9 +652,25 @@ class ActivationProgramApp:
             return self.api.delete(f"/api/users/{user_id}")
 
         def on_success(_):
-            self._refresh_user(user_id)
+            self._clear_selected()
+            self._refresh_all()
 
-        self._run_task("Desactivando usuario", task, on_success)
+        self._run_task("Eliminando usuario", task, on_success)
+
+    def _clear_selected(self) -> None:
+        if self.tree.selection():
+            self.tree.selection_remove(self.tree.selection())
+        self.selected_id_var.set("-")
+        self.selected_dni_var.set("-")
+        self.selected_first_name_var.set("-")
+        self.selected_last_name_var.set("-")
+        self.selected_role_var.set("-")
+        self.selected_grade_var.set("-")
+        self.selected_account_var.set("-")
+        self.selected_active_var.set("-")
+        self.selected_device_var.set("-")
+        self.selected_activated_at_var.set("-")
+        self._clear_qr()
 
     # -------------------- Helpers --------------------
     def _on_select_user(self, _event=None) -> None:
@@ -684,8 +749,17 @@ class ActivationProgramApp:
             self._rows[user.get("user_id")] = row_id
 
     def _render_qr(self, qr_data: str) -> None:
-        self._qr_photo = build_qr_photo(qr_data)
-        self.qr_label.configure(image=self._qr_photo)
+        try:
+            self._qr_photo = build_qr_photo(qr_data)
+        except Exception as exc:
+            self._qr_photo = None
+            self.qr_label.configure(image="", text="No se pudo generar el QR")
+            self.qr_label.image = None
+            self._set_status(f"Error generando QR: {exc}")
+            return
+
+        self.qr_label.configure(image=self._qr_photo, text="")
+        self.qr_label.image = self._qr_photo
 
     def _schedule_auto_refresh(self) -> None:
         self._cancel_auto_refresh()
