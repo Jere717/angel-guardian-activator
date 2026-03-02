@@ -542,7 +542,8 @@ class ActivationProgramApp:
             expires = data.get("expires_at", "-")
             if not code:
                 raise RuntimeError("Respuesta sin codigo")
-            qr_data = data.get("qr_data") or f"angelguardian://activate?user={user_id}&code={code}"
+            dni = user.get("dni") or ""
+            qr_data = data.get("qr_data") or f"angelguardian://activate?dni={dni}&code={code}"
 
             self.code_var.set(code)
             self.expires_var.set(expires)

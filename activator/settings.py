@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import json
 
-from activator.constants import DEFAULT_BASE_URL, DEFAULT_REFRESH_SECONDS, SETTINGS_FILE
+from activator.constants import DEFAULT_BASE_URL, DEFAULT_REFRESH_SECONDS, SETTINGS_PATH
 
 
 @dataclass
@@ -16,7 +16,7 @@ class AppSettings:
 
 
 def load_settings() -> AppSettings:
-    settings_path = Path(SETTINGS_FILE)
+    settings_path = Path(SETTINGS_PATH)
     data = {}
     if settings_path.exists():
         try:
@@ -32,7 +32,7 @@ def load_settings() -> AppSettings:
 
 
 def save_settings(settings: AppSettings) -> None:
-    Path(SETTINGS_FILE).write_text(
+    Path(SETTINGS_PATH).write_text(
         json.dumps(settings.__dict__, indent=2, ensure_ascii=True),
         encoding="utf-8",
     )
