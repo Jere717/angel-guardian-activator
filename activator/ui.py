@@ -45,6 +45,7 @@ class ActivationProgramApp:
         self.grade_var = tk.StringVar()
         self.role_var = tk.StringVar(value="student")
         self.search_var = tk.StringVar()
+        self.search_field_var = tk.StringVar(value="Todos")
         self.filter_var = tk.StringVar(value="Todos")
         self.auto_refresh_var = tk.BooleanVar(value=self._settings.auto_refresh)
         self.refresh_seconds_var = tk.StringVar(value=str(self._settings.refresh_seconds))
@@ -82,30 +83,17 @@ class ActivationProgramApp:
     # -------------------- UI --------------------
     def _build_styles(self) -> None:
         style = ttk.Style()
-        self.colors = apply_theme(style)
+        self.colors, self.fonts = apply_theme(style, self.root)
         self.root.configure(background=self.colors["bg"])
 
     def _build_ui(self) -> None:
         main = ttk.Frame(self.root, padding=18, style="App.TFrame")
         main.pack(fill="both", expand=True)
 
-        header = tk.Frame(main, bg=self.colors["header"], height=70)
+        header = tk.Canvas(main, height=96, highlightthickness=0, bg=self.colors["bg"])
         header.pack(fill="x")
-        header.pack_propagate(False)
-        tk.Label(
-            header,
-            text="Angel Guardian",
-            bg=self.colors["header"],
-            fg="white",
-            font=("Segoe UI", 18, "bold"),
-        ).pack(anchor="w", padx=16, pady=(10, 0))
-        tk.Label(
-            header,
-            text="Programador de activacion - Gestion de usuarios y codigos",
-            bg=self.colors["header"],
-            fg="#C7D2FE",
-            font=("Segoe UI", 10),
-        ).pack(anchor="w", padx=16)
+        header.bind("<Configure>", self._draw_header)
+        self.header = header
 
         conn = ttk.Frame(main, padding=14, style="Card.TFrame")
         conn.pack(fill="x", pady=(12, 0))
@@ -188,7 +176,15 @@ class ActivationProgramApp:
         search_frame = ttk.Frame(parent, style="Card.TFrame")
         search_frame.grid(row=2, column=0, columnspan=6, sticky="ew")
         ttk.Entry(search_frame, textvariable=self.search_var, width=30).pack(side="left")
-        ttk.Label(search_frame, text="Filtro:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+        ttk.Label(search_frame, text="Buscar por:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+        ttk.Combobox(
+            search_frame,
+            textvariable=self.search_field_var,
+            values=["Todos", "DNI", "Nombre", "Apellido", "Rol", "ID", "Device", "Año"],
+            state="readonly",
+            width=10,
+        ).pack(side="left")
+        ttk.Label(search_frame, text="Estado:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
         ttk.Combobox(
             search_frame,
             textvariable=self.filter_var,
@@ -333,7 +329,7 @@ class ActivationProgramApp:
         ttk.Label(
             qr_card,
             textvariable=self.code_var,
-            font=("Segoe UI", 16, "bold"),
+            font=self.fonts["title"],
             background=self.colors["card"],
         ).pack(anchor="w")
 
@@ -354,6 +350,47 @@ class ActivationProgramApp:
         self.qr_label.pack(anchor="w", pady=(4, 0))
         self._clear_qr()
 
+    @staticmethod
+    def _hex_to_rgb(value: str) -> tuple[int, int, int]:
+        value = value.lstrip("#")
+        return tuple(int(value[i : i + 2], 16) for i in (0, 2, 4))
+
+    def _draw_header(self, event: tk.Event) -> None:
+        canvas = self.header
+        canvas.delete("all")
+        width = event.width
+        height = event.height
+
+        start_color = self._hex_to_rgb(self.colors["header_start"])
+        end_color = self._hex_to_rgb(self.colors["header_end"])
+        for i in range(height):
+            ratio = i / max(height - 1, 1)
+            r = int(start_color[0] + (end_color[0] - start_color[0]) * ratio)
+            g = int(start_color[1] + (end_color[1] - start_color[1]) * ratio)
+            b = int(start_color[2] + (end_color[2] - start_color[2]) * ratio)
+            color = f"#{r:02x}{g:02x}{b:02x}"
+            canvas.create_line(0, i, width, i, fill=color)
+
+        canvas.create_oval(width - 220, -80, width + 80, 160, fill=self.colors["header_orb_1"], outline="")
+        canvas.create_oval(width - 140, 10, width + 140, 280, fill=self.colors["header_orb_2"], outline="")
+
+        canvas.create_text(
+            24,
+            40,
+            text="Angel Guardian",
+            anchor="w",
+            fill="#FFFFFF",
+            font=self.fonts["display"],
+        )
+        canvas.create_text(
+            24,
+            68,
+            text="Programador de activacion - Gestion de usuarios y codigos",
+            anchor="w",
+            fill="#D6E2F0",
+            font=self.fonts["small"],
+        )
+
     def _detail_line(self, parent: ttk.Frame, label: str, var: tk.StringVar, row: int) -> None:
         ttk.Label(parent, text=label, style="Muted.TLabel").grid(row=row, column=0, sticky="w")
         ttk.Label(parent, textvariable=var).grid(row=row, column=1, sticky="w", padx=(12, 0))
@@ -363,6 +400,7 @@ class ActivationProgramApp:
         self.tree.bind("<<TreeviewSelect>>", self._on_select_user)
         self.tree.bind("<Double-1>", lambda _e: self._generate_code())
         self.search_var.trace_add("write", lambda *_: self._render_user_list())
+        self.search_field_var.trace_add("write", lambda *_: self._render_user_list())
         self.filter_var.trace_add("write", lambda *_: self._render_user_list())
         self.role_var.trace_add("write", lambda *_: self._toggle_grade_field())
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -713,6 +751,7 @@ class ActivationProgramApp:
 
     def _render_user_list(self) -> None:
         search = self.search_var.get().strip().lower()
+        search_field = self.search_field_var.get()
         filter_mode = self.filter_var.get()
 
         self.tree.delete(*self.tree.get_children())
@@ -721,10 +760,27 @@ class ActivationProgramApp:
         users: List[dict] = list(self._users.values())
         for user in users:
             if search:
-                haystack = (
-                    f"{user.get('user_id')} {user.get('dni','')} {user.get('first_name','')} "
-                    f"{user.get('last_name','')} {user.get('role','')}"
-                ).lower()
+                if search_field == "DNI":
+                    haystack = f"{user.get('dni','')}"
+                elif search_field == "Nombre":
+                    haystack = f"{user.get('first_name','')} {user.get('last_name','')}"
+                elif search_field == "Apellido":
+                    haystack = f"{user.get('last_name','')}"
+                elif search_field == "Rol":
+                    haystack = f"{user.get('role','')}"
+                elif search_field == "ID":
+                    haystack = f"{user.get('user_id')}"
+                elif search_field == "Device":
+                    haystack = f"{user.get('device_id') or ''}"
+                elif search_field == "Año":
+                    haystack = f"{user.get('initial_grade') or ''}"
+                else:
+                    haystack = (
+                        f"{user.get('user_id')} {user.get('dni','')} {user.get('first_name','')} "
+                        f"{user.get('last_name','')} {user.get('role','')} {user.get('device_id') or ''} "
+                        f"{user.get('initial_grade') or ''}"
+                    )
+                haystack = haystack.lower()
                 if search not in haystack:
                     continue
             activated = bool(user.get("activated"))
