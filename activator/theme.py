@@ -44,28 +44,78 @@ def _build_fonts(root: tk.Tk) -> dict[str, tuple]:
 def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
     fonts = _build_fonts(root)
     colors = {
-        "bg": "#F2EFEA",
+        "bg": "#F6EFE8",
         "card": "#FFFFFF",
-        "card_alt": "#F7F4EE",
-        "accent": "#1E2A5A",
-        "accent_dark": "#162047",
-        "accent_soft": "#E6EAF4",
+        "card_alt": "#FBF4ED",
+        "accent": "#C2410C",
+        "accent_dark": "#9A3412",
+        "accent_soft": "#FDE8D5",
         "text": "#0E1116",
-        "muted": "#5B6472",
+        "muted": "#6B5E54",
         "success": "#1D6F42",
-        "warning": "#B7791F",
-        "danger": "#C73E1D",
-        "header": "#122034",
-        "header_start": "#122034",
-        "header_end": "#135754",
-        "header_orb_1": "#1B3D63",
-        "header_orb_2": "#1F4C5A",
-        "border": "#E2DDD3",
+        "warning": "#B45309",
+        "danger": "#B91C1C",
+        "header": "#7C2D12",
+        "header_start": "#7C2D12",
+        "header_end": "#C2410C",
+        "header_orb_1": "#9A3412",
+        "header_orb_2": "#EA580C",
+        "border": "#E7D4C4",
+        "nav_bg": "#F3E2D3",
+        "nav_active": "#C2410C",
+        "nav_active_fg": "#FFFFFF",
+        "nav_inactive": "#FFFFFF",
+        "nav_inactive_fg": "#9A3412",
     }
 
     style.theme_use("clam")
     style.configure("App.TFrame", background=colors["bg"])
     style.configure("Card.TFrame", background=colors["card"])
+    style.configure("Nav.TFrame", background=colors["nav_bg"])
+    style.configure(
+        "Nav.TButton",
+        background=colors["nav_inactive"],
+        foreground=colors["nav_inactive_fg"],
+        font=fonts["body_bold"],
+        padding=(14, 6),
+        borderwidth=0,
+    )
+    style.map(
+        "Nav.TButton",
+        background=[("active", colors["accent_dark"]), ("!active", colors["nav_inactive"])],
+        foreground=[("active", "white"), ("!active", colors["nav_inactive_fg"])],
+    )
+    style.configure(
+        "NavActive.TButton",
+        background=colors["nav_active"],
+        foreground=colors["nav_active_fg"],
+        font=fonts["body_bold"],
+        padding=(14, 6),
+        borderwidth=0,
+    )
+    style.map(
+        "NavActive.TButton",
+        background=[("active", colors["accent_dark"]), ("!active", colors["nav_active"])],
+        foreground=[("active", "white"), ("!active", colors["nav_active_fg"])],
+    )
+    style.configure(
+        "HomeCard.TFrame",
+        background=colors["card"],
+        relief="raised",
+        borderwidth=1,
+    )
+    style.configure(
+        "HomeTitle.TLabel",
+        background=colors["card"],
+        foreground=colors["accent"],
+        font=fonts["title"],
+    )
+    style.configure(
+        "HomeBody.TLabel",
+        background=colors["card"],
+        foreground=colors["muted"],
+        font=fonts["body"],
+    )
     style.configure(
         "Header.TLabel",
         background=colors["header"],

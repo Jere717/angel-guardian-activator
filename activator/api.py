@@ -8,9 +8,19 @@ from activator.constants import DEFAULT_BASE_URL, REQUEST_TIMEOUT
 
 
 class ApiClient:
-    def __init__(self, base_url: str) -> None:
+    def __init__(self, base_url: str, auth_token: str = None) -> None:
         self.base_url = base_url
+        self.auth_token = auth_token
         self.session = requests.Session()
+        if self.auth_token:
+            self.session.headers.update({"Authorization": f"Bearer {self.auth_token}"})
+
+    def set_auth_token(self, token: str) -> None:
+        self.auth_token = token
+        if token:
+            self.session.headers.update({"Authorization": f"Bearer {token}"})
+        else:
+            self.session.headers.pop("Authorization", None)
 
     def set_base_url(self, base_url: str) -> None:
         self.base_url = base_url

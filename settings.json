@@ -1,5 +1,6 @@
 {
   "base_url": "http://localhost:8000",
+  "auth_token": "Gatillador321",
   "auto_refresh": false,
   "refresh_seconds": 13,
   "window_geometry": "1920x1003+0+77"

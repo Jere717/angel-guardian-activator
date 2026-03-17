@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -36,14 +37,14 @@ class ActivationProgramApp:
         if self._settings.window_geometry:
             self.root.geometry(self._settings.window_geometry)
 
-        self.api = ApiClient(self._settings.base_url)
+        self.api = ApiClient(self._settings.base_url, self._settings.auth_token)
 
         self.base_url_var = tk.StringVar(value=self._settings.base_url)
         self.dni_var = tk.StringVar()
         self.first_name_var = tk.StringVar()
         self.last_name_var = tk.StringVar()
         self.grade_var = tk.StringVar()
-        self.role_var = tk.StringVar(value="student")
+        self.role_var = tk.StringVar(value="estudiante")
         self.search_var = tk.StringVar()
         self.search_field_var = tk.StringVar(value="Todos")
         self.filter_var = tk.StringVar(value="Todos")
@@ -64,13 +65,22 @@ class ActivationProgramApp:
         self.selected_grade_var = tk.StringVar(value="-")
         self.selected_active_var = tk.StringVar(value="-")
         self.selected_account_var = tk.StringVar(value="-")
+        self.selected_fcm_var = tk.StringVar(value="-")
+        self.selected_fcm_updated_at_var = tk.StringVar(value="-")
+        self.selected_fcm_error_var = tk.StringVar(value="-")
+        self.selected_fcm_age_var = tk.StringVar(value="-")
         self.selected_device_var = tk.StringVar(value="-")
         self.selected_activated_at_var = tk.StringVar(value="-")
 
         self._qr_photo: Optional[ImageTk.PhotoImage] = None
+        self._qr_expires_at: Optional[datetime] = None
+        self._qr_countdown_job: Optional[str] = None
         self._users: Dict[int, dict] = {}
         self._rows: Dict[int, str] = {}
         self._auto_refresh_job: Optional[str] = None
+        self._initial_connection_job_ids: List[str] = []
+        self._initial_connection_completed = False
+        self._initial_connection_in_progress = False
 
         self._build_styles()
         self._build_ui()
@@ -80,6 +90,8 @@ class ActivationProgramApp:
         if self.auto_refresh_var.get():
             self._schedule_auto_refresh()
 
+        self._schedule_initial_connection_attempts()
+
     # -------------------- UI --------------------
     def _build_styles(self) -> None:
         style = ttk.Style()
@@ -87,7 +99,7 @@ class ActivationProgramApp:
         self.root.configure(background=self.colors["bg"])
 
     def _build_ui(self) -> None:
-        main = ttk.Frame(self.root, padding=18, style="App.TFrame")
+        main = ttk.Frame(self.root, style="App.TFrame")
         main.pack(fill="both", expand=True)
 
         header = tk.Canvas(main, height=96, highlightthickness=0, bg=self.colors["bg"])
@@ -95,29 +107,140 @@ class ActivationProgramApp:
         header.bind("<Configure>", self._draw_header)
         self.header = header
 
-        conn = ttk.Frame(main, padding=14, style="Card.TFrame")
-        conn.pack(fill="x", pady=(12, 0))
-        ttk.Label(conn, text="Servidor API", style="Section.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(conn, textvariable=self.connection_var, style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
+        self._views = {}
+        self._nav_buttons = {}
+        self._current_view = None
 
-        ttk.Entry(conn, textvariable=self.base_url_var, width=42).grid(row=1, column=0, sticky="w", pady=(8, 0))
-        ttk.Button(conn, text="Probar", style="Ghost.TButton", command=self._test_connection).grid(
-            row=1, column=1, sticky="w", padx=(8, 0), pady=(8, 0)
-        )
-        ttk.Button(conn, text="Guardar", style="Accent.TButton", command=self._save_settings).grid(
-            row=1, column=2, sticky="w", padx=(8, 0), pady=(8, 0)
-        )
-        ttk.Checkbutton(conn, text="Auto refrescar", variable=self.auto_refresh_var, command=self._toggle_auto_refresh).grid(
-            row=1, column=3, sticky="w", padx=(16, 0), pady=(8, 0)
-        )
-        ttk.Label(conn, text="cada", style="Muted.TLabel").grid(row=1, column=4, sticky="w", padx=(6, 0), pady=(8, 0))
-        ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
-        ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
+        nav = ttk.Frame(main, padding=(18, 8), style="Nav.TFrame")
+        nav.pack(fill="x")
+        self._build_navbar(nav)
 
-        create_panel = ttk.Frame(main, padding=14, style="Card.TFrame")
-        create_panel.pack(fill="x", pady=(12, 0))
+        view_stack = ttk.Frame(main, style="App.TFrame")
+        view_stack.pack(fill="both", expand=True)
+        view_stack.rowconfigure(0, weight=1)
+        view_stack.columnconfigure(0, weight=1)
+        self._view_stack = view_stack
+
+        home_view = self._create_view("home", padding=18)
+        self._build_home_view(home_view)
+
+        users_view = self._create_view("users", padding=18)
+        self._build_users_view(users_view)
+
+        details_view = self._create_view("details", padding=18)
+        self._build_details_view(details_view)
+
+        config_view = self._create_view("config", padding=18)
+        self._build_config_view(config_view)
+
+        self._show_view("home")
+
+        status = ttk.Frame(main, padding=(18, 8), style="App.TFrame")
+        status.pack(fill="x")
+        ttk.Label(status, textvariable=self.status_var, style="Status.TLabel").pack(anchor="w")
+
+    def _build_navbar(self, frame: ttk.Frame) -> None:
+        nav_items = [
+            ("home", "Inicio"),
+            ("users", "Usuarios"),
+            ("details", "Detalle/QR"),
+            ("config", "Configuracion"),
+        ]
+        for idx, (key, label) in enumerate(nav_items):
+            btn = ttk.Button(
+                frame,
+                text=label,
+                style="Nav.TButton",
+                command=lambda k=key: self._show_view(k),
+            )
+            btn.pack(side="left", padx=(0 if idx == 0 else 8, 0))
+            self._nav_buttons[key] = btn
+
+    def _show_view(self, key: str) -> None:
+        view = self._views.get(key)
+        if not view:
+            return
+        view.tkraise()
+        self._current_view = key
+        for view_key, button in self._nav_buttons.items():
+            style = "NavActive.TButton" if view_key == key else "Nav.TButton"
+            button.configure(style=style)
+
+    def _create_view(self, key: str, padding: int) -> ttk.Frame:
+        frame = ttk.Frame(self._view_stack, padding=padding, style="App.TFrame")
+        frame.grid(row=0, column=0, sticky="nsew")
+        self._views[key] = frame
+        return frame
+
+    def _build_home_view(self, frame: ttk.Frame) -> None:
+        ttk.Label(frame, text="Inicio", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            frame,
+            text="Accesos rapidos para las tareas principales.",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(0, 12))
+
+        status_card = ttk.Frame(frame, padding=12, style="Card.TFrame")
+        status_card.pack(fill="x", pady=(0, 12))
+        ttk.Label(status_card, text="Estado de conexion", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Button(
+            status_card,
+            text="Reintentar conexion",
+            style="Ghost.TButton",
+            command=self._manual_connection_refresh,
+        ).grid(row=0, column=1, sticky="e")
+        ttk.Label(status_card, textvariable=self.connection_var, style="Section.TLabel").grid(
+            row=1, column=0, sticky="w", pady=(4, 0)
+        )
+        status_card.columnconfigure(0, weight=1)
+
+        cards = ttk.Frame(frame, style="App.TFrame")
+        cards.pack(fill="x")
+        for col in range(3):
+            cards.columnconfigure(col, weight=1, uniform="home")
+
+        card_defs = [
+            ("Usuarios", "Crear, buscar y gestionar usuarios.", "users"),
+            ("Detalle/QR", "Ver detalles y generar codigos.", "details"),
+            ("Configuracion", "Servidor, auto refresco y ajustes.", "config"),
+        ]
+        for idx, (title, subtitle, key) in enumerate(card_defs):
+            self._build_home_card(cards, 0, idx, title, subtitle, key)
+
+    def _build_home_card(
+        self,
+        parent: ttk.Frame,
+        row: int,
+        column: int,
+        title: str,
+        subtitle: str,
+        key: str,
+    ) -> None:
+        card = ttk.Frame(parent, padding=14, style="HomeCard.TFrame")
+        card.grid(row=row, column=column, sticky="nsew", padx=6, pady=6)
+        title_label = ttk.Label(card, text=title, style="HomeTitle.TLabel")
+        title_label.pack(anchor="w")
+        body_label = ttk.Label(
+            card,
+            text=subtitle,
+            style="HomeBody.TLabel",
+            wraplength=260,
+            justify="left",
+        )
+        body_label.pack(anchor="w", pady=(6, 0))
+
+        def _on_click(_event=None) -> None:
+            self._show_view(key)
+
+        for widget in (card, title_label, body_label):
+            widget.bind("<Button-1>", _on_click)
+            widget.configure(cursor="hand2")
+
+    def _build_users_view(self, parent: ttk.Frame) -> None:
+        create_panel = ttk.Frame(parent, padding=14, style="Card.TFrame")
+        create_panel.pack(fill="x")
         ttk.Label(create_panel, text="Crear usuario", style="Section.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(create_panel, text="Registra estudiantes o personal para generar codigos.", style="Muted.TLabel").grid(
+        ttk.Label(create_panel, text="Registra estudiantes, personal o familiar para generar codigos.", style="Muted.TLabel").grid(
             row=1, column=0, columnspan=6, sticky="w", pady=(0, 6)
         )
 
@@ -135,7 +258,7 @@ class ActivationProgramApp:
         ttk.Combobox(
             create_panel,
             textvariable=self.role_var,
-            values=["student", "staff"],
+            values=["estudiante", "personal", "familiar"],
             state="readonly",
             width=12,
         ).grid(row=3, column=3, sticky="w", padx=(12, 0))
@@ -151,21 +274,35 @@ class ActivationProgramApp:
             row=3, column=6, sticky="w", padx=(16, 0)
         )
 
-        paned = ttk.Panedwindow(main, orient="horizontal")
-        paned.pack(fill="both", expand=True, pady=(12, 0))
+        list_card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        list_card.pack(fill="both", expand=True, pady=(12, 0))
+        self._build_user_list(list_card)
 
-        left = ttk.Frame(paned, padding=12, style="Card.TFrame")
-        right = ttk.Frame(paned, style="Card.TFrame")
-        paned.add(left, weight=3)
-        paned.add(right, weight=2)
+    def _build_details_view(self, parent: ttk.Frame) -> None:
+        card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        card.pack(fill="both", expand=True)
+        body = self._build_scrollable_panel(card)
+        self._build_details_panel(body)
 
-        self._build_user_list(left)
-        right_body = self._build_scrollable_panel(right)
-        self._build_details_panel(right_body)
+    def _build_config_view(self, parent: ttk.Frame) -> None:
+        conn = ttk.Frame(parent, padding=14, style="Card.TFrame")
+        conn.pack(fill="x")
+        ttk.Label(conn, text="Servidor API", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(conn, textvariable=self.connection_var, style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
 
-        status = ttk.Frame(main, style="App.TFrame")
-        status.pack(fill="x", pady=(10, 0))
-        ttk.Label(status, textvariable=self.status_var, style="Status.TLabel").pack(anchor="w")
+        ttk.Entry(conn, textvariable=self.base_url_var, width=42).grid(row=1, column=0, sticky="w", pady=(8, 0))
+        ttk.Button(conn, text="Probar", style="Ghost.TButton", command=self._test_connection).grid(
+            row=1, column=1, sticky="w", padx=(8, 0), pady=(8, 0)
+        )
+        ttk.Button(conn, text="Guardar", style="Accent.TButton", command=self._save_settings).grid(
+            row=1, column=2, sticky="w", padx=(8, 0), pady=(8, 0)
+        )
+        ttk.Checkbutton(conn, text="Auto refrescar", variable=self.auto_refresh_var, command=self._toggle_auto_refresh).grid(
+            row=1, column=3, sticky="w", padx=(16, 0), pady=(8, 0)
+        )
+        ttk.Label(conn, text="cada", style="Muted.TLabel").grid(row=1, column=4, sticky="w", padx=(6, 0), pady=(8, 0))
+        ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
+        ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
 
     def _build_user_list(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text="Usuarios", style="Section.TLabel").grid(row=0, column=0, sticky="w")
@@ -308,9 +445,13 @@ class ActivationProgramApp:
         self._detail_line(card, "Rol", self.selected_role_var, 4)
         self._detail_line(card, "Grado inicial", self.selected_grade_var, 5)
         self._detail_line(card, "Cuenta activa", self.selected_account_var, 6)
-        self._detail_line(card, "Activado", self.selected_active_var, 7)
-        self._detail_line(card, "Device ID", self.selected_device_var, 8)
-        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 9)
+        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 7)
+        self._detail_line(card, "FCM activo", self.selected_fcm_var, 8)
+        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 9)
+        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 10)
+        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 11)
+        self._detail_line(card, "Device ID", self.selected_device_var, 12)
+        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 13)
 
         button_row = ttk.Frame(parent, style="Card.TFrame")
         button_row.pack(fill="x", pady=(8, 0))
@@ -377,7 +518,7 @@ class ActivationProgramApp:
         canvas.create_text(
             24,
             40,
-            text="Angel Guardian",
+            text="Activador de Usuarios",
             anchor="w",
             fill="#FFFFFF",
             font=self.fonts["display"],
@@ -385,7 +526,7 @@ class ActivationProgramApp:
         canvas.create_text(
             24,
             68,
-            text="Programador de activacion - Gestion de usuarios y codigos",
+            text="Gestion de usuarios y QR",
             anchor="w",
             fill="#D6E2F0",
             font=self.fonts["small"],
@@ -406,7 +547,7 @@ class ActivationProgramApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _toggle_grade_field(self) -> None:
-        is_student = self.role_var.get().strip().lower() == "student"
+        is_student = self.role_var.get().strip().lower() == "estudiante"
         state = "normal" if is_student else "disabled"
         self.grade_entry.configure(state=state)
         if is_student:
@@ -441,6 +582,7 @@ class ActivationProgramApp:
 
     def _on_close(self) -> None:
         self._save_settings()
+        self._cancel_initial_connection_attempts()
         self.root.destroy()
 
     def _toggle_auto_refresh(self) -> None:
@@ -450,30 +592,79 @@ class ActivationProgramApp:
             self._cancel_auto_refresh()
 
     # -------------------- Background tasks --------------------
-    def _run_task(self, label: str, func, on_success=None) -> None:
-        self._set_status(label)
-        self._set_buttons_state("disabled")
+    def _run_task(
+        self,
+        label: str,
+        func,
+        on_success=None,
+        on_error=None,
+        show_error: bool = True,
+        disable_buttons: bool = True,
+        set_status: bool = True,
+    ) -> None:
+        if set_status:
+            self._set_status(label)
+        if disable_buttons:
+            self._set_buttons_state("disabled")
 
         def task() -> None:
             try:
                 result = func()
             except Exception as exc:  # pragma: no cover - UI feedback
-                self.root.after(0, lambda exc=exc: self._on_task_error(label, exc))
+                self.root.after(
+                    0,
+                    lambda exc=exc: self._on_task_error(
+                        label,
+                        exc,
+                        on_error=on_error,
+                        show_error=show_error,
+                        disable_buttons=disable_buttons,
+                    ),
+                )
                 return
-            self.root.after(0, lambda: self._on_task_success(label, result, on_success))
+            self.root.after(
+                0,
+                lambda: self._on_task_success(
+                    label,
+                    result,
+                    on_success,
+                    disable_buttons=disable_buttons,
+                    set_status=set_status,
+                ),
+            )
 
         threading.Thread(target=task, daemon=True).start()
 
-    def _on_task_success(self, label: str, result, on_success=None) -> None:
-        self._set_buttons_state("normal")
-        self._set_status(f"{label} - OK")
+    def _on_task_success(
+        self,
+        label: str,
+        result,
+        on_success=None,
+        disable_buttons: bool = True,
+        set_status: bool = True,
+    ) -> None:
+        if disable_buttons:
+            self._set_buttons_state("normal")
+        if set_status:
+            self._set_status(f"{label} - OK")
         if on_success:
             on_success(result)
 
-    def _on_task_error(self, label: str, exc: Exception) -> None:
-        self._set_buttons_state("normal")
+    def _on_task_error(
+        self,
+        label: str,
+        exc: Exception,
+        on_error=None,
+        show_error: bool = True,
+        disable_buttons: bool = True,
+    ) -> None:
+        if disable_buttons:
+            self._set_buttons_state("normal")
         self._set_status(f"{label} - Error: {exc}")
-        messagebox.showerror("Error", str(exc))
+        if on_error:
+            on_error(exc)
+        if show_error:
+            messagebox.showerror("Error", str(exc))
 
     def _set_buttons_state(self, state: str) -> None:
         for btn in (self.refresh_btn, self.edit_btn, self.delete_btn, self.generate_btn, self.clear_btn):
@@ -483,16 +674,34 @@ class ActivationProgramApp:
         self.status_var.set(text)
 
     # -------------------- Actions --------------------
-    def _test_connection(self) -> None:
+    def _manual_connection_refresh(self) -> None:
+        self._test_connection(on_success=self._refresh_all)
+
+    def _test_connection(self, silent: bool = False, on_success=None, on_error=None) -> None:
         def task():
             self.api.set_base_url(self.base_url_var.get().strip())
             self.api.test_connection()
             return True
 
-        def on_success(_):
+        def _success(_):
             self.connection_var.set("Conectado")
+            if on_success:
+                on_success()
 
-        self._run_task("Probando conexion", task, on_success)
+        def _error(_exc: Exception) -> None:
+            self.connection_var.set("Desconectado")
+            if on_error:
+                on_error(_exc)
+
+        self._run_task(
+            "Probando conexion",
+            task,
+            on_success=_success,
+            on_error=_error,
+            show_error=not silent,
+            disable_buttons=not silent,
+            set_status=True,
+        )
 
     def _create_user(self) -> None:
         dni = self.dni_var.get().strip()
@@ -504,7 +713,7 @@ class ActivationProgramApp:
         if not dni or not first_name or not last_name:
             messagebox.showwarning("Datos requeridos", "Completa DNI, nombre y apellido.")
             return
-        if role == "student" and grade is None:
+        if role == "estudiante" and grade is None:
             messagebox.showwarning("Año requerido", "El año debe ser un número entre 1 y 7.")
             return
 
@@ -584,7 +793,7 @@ class ActivationProgramApp:
             qr_data = data.get("qr_data") or f"angelguardian://activate?dni={dni}&code={code}"
 
             self.code_var.set(code)
-            self.expires_var.set(expires)
+            self._set_qr_expiration(expires)
             self.qr_data_var.set(qr_data)
             self._render_qr(qr_data)
 
@@ -592,11 +801,59 @@ class ActivationProgramApp:
 
     def _clear_qr(self) -> None:
         self.code_var.set("-")
+        self._stop_qr_countdown()
         self.expires_var.set("-")
         self.qr_data_var.set("-")
         self.qr_label.configure(image="", text="Sin QR disponible")
         self.qr_label.image = None
         self._qr_photo = None
+
+    def _set_qr_expiration(self, expires_at_raw: Optional[str]) -> None:
+        self._stop_qr_countdown()
+        expires_at = self._parse_expires_at(expires_at_raw)
+        if not expires_at:
+            self.expires_var.set(expires_at_raw or "-")
+            return
+        self._qr_expires_at = expires_at
+        self._update_qr_countdown()
+
+    def _parse_expires_at(self, value: Optional[str]) -> Optional[datetime]:
+        raw = (value or "").strip()
+        if not raw or raw == "-":
+            return None
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+
+    def _update_qr_countdown(self) -> None:
+        if not self._qr_expires_at:
+            self.expires_var.set("-")
+            return
+        now = datetime.now(timezone.utc)
+        remaining = int((self._qr_expires_at - now).total_seconds())
+        if remaining <= 0:
+            self.expires_var.set("Expirado")
+            self._qr_expires_at = None
+            self._qr_countdown_job = None
+            return
+        minutes, seconds = divmod(remaining, 60)
+        self.expires_var.set(f"{minutes:02d}:{seconds:02d}")
+        self._qr_countdown_job = self.root.after(1000, self._update_qr_countdown)
+
+    def _stop_qr_countdown(self) -> None:
+        if self._qr_countdown_job:
+            try:
+                self.root.after_cancel(self._qr_countdown_job)
+            except tk.TclError:
+                pass
+            self._qr_countdown_job = None
+        self._qr_expires_at = None
 
     def _open_edit_dialog(self) -> None:
         user_id = self._selected_user_id()
@@ -612,7 +869,7 @@ class ActivationProgramApp:
         dni_var = tk.StringVar(value=user.get("dni", ""))
         first_name_var = tk.StringVar(value=user.get("first_name", ""))
         last_name_var = tk.StringVar(value=user.get("last_name", ""))
-        role_var = tk.StringVar(value=user.get("role", "student"))
+        role_var = tk.StringVar(value=user.get("role", "estudiante"))
         grade_var = tk.StringVar(value=str(user.get("initial_grade") or ""))
         active_var = tk.BooleanVar(value=bool(user.get("active", True)))
 
@@ -626,7 +883,12 @@ class ActivationProgramApp:
         ttk.Entry(dialog, textvariable=last_name_var, width=22).grid(row=5, column=0, padx=12)
 
         ttk.Label(dialog, text="Rol").grid(row=6, column=0, sticky="w", padx=12, pady=(8, 0))
-        role_combo = ttk.Combobox(dialog, textvariable=role_var, values=["student", "staff"], state="readonly")
+        role_combo = ttk.Combobox(
+            dialog,
+            textvariable=role_var,
+            values=["estudiante", "personal", "familiar"],
+            state="readonly",
+        )
         role_combo.grid(row=7, column=0, padx=12)
 
         ttk.Label(dialog, text="Año inicial").grid(row=8, column=0, sticky="w", padx=12, pady=(8, 0))
@@ -639,7 +901,7 @@ class ActivationProgramApp:
         )
 
         def toggle_grade(*_args):
-            is_student = role_var.get().strip().lower() == "student"
+            is_student = role_var.get().strip().lower() == "estudiante"
             grade_entry.configure(state="normal" if is_student else "disabled")
             if not is_student:
                 grade_var.set("")
@@ -649,7 +911,7 @@ class ActivationProgramApp:
 
         def save():
             grade_value = _parse_grade(grade_var.get())
-            if role_var.get().strip().lower() == "student" and grade_value is None:
+            if role_var.get().strip().lower() == "estudiante" and grade_value is None:
                 messagebox.showwarning("Año requerido", "El año debe ser un número entre 1 y 7.")
                 return
 
@@ -707,6 +969,10 @@ class ActivationProgramApp:
         self.selected_grade_var.set("-")
         self.selected_account_var.set("-")
         self.selected_active_var.set("-")
+        self.selected_fcm_var.set("-")
+        self.selected_fcm_updated_at_var.set("-")
+        self.selected_fcm_error_var.set("-")
+        self.selected_fcm_age_var.set("-")
         self.selected_device_var.set("-")
         self.selected_activated_at_var.set("-")
         self._clear_qr()
@@ -729,6 +995,18 @@ class ActivationProgramApp:
         self.selected_grade_var.set(str(grade) if grade is not None else "-")
         self.selected_account_var.set("Si" if user.get("active") else "No")
         self.selected_active_var.set("Si" if user.get("activated") else "No")
+        fcm_enabled = user.get("fcm_enabled")
+        if fcm_enabled is True:
+            fcm_label = "Si"
+        elif fcm_enabled is False:
+            fcm_label = "No"
+        else:
+            fcm_label = "Pendiente"
+        self.selected_fcm_var.set(fcm_label)
+        fcm_updated_at = user.get("fcm_updated_at") or "-"
+        self.selected_fcm_updated_at_var.set(fcm_updated_at)
+        self.selected_fcm_age_var.set(self._format_age(fcm_updated_at))
+        self.selected_fcm_error_var.set(user.get("fcm_last_error") or "-")
         self.selected_device_var.set(str(user.get("device_id") or "-"))
         self.selected_activated_at_var.set(user.get("activated_at") or "-")
 
@@ -748,6 +1026,32 @@ class ActivationProgramApp:
             return int(values[0])
         except (TypeError, ValueError):
             return None
+
+    @staticmethod
+    def _format_age(timestamp_value: str) -> str:
+        if not timestamp_value or timestamp_value == "-":
+            return "-"
+        value = timestamp_value.strip()
+        if value.endswith("Z"):
+            value = value[:-1] + "+00:00"
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return "-"
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        delta = now - parsed
+        if delta.total_seconds() < 0:
+            return "0m"
+        days = delta.days
+        if days >= 1:
+            return f"{days}d"
+        hours = int(delta.total_seconds() // 3600)
+        if hours >= 1:
+            return f"{hours}h"
+        minutes = int(delta.total_seconds() // 60)
+        return f"{minutes}m"
 
     def _render_user_list(self) -> None:
         search = self.search_var.get().strip().lower()
@@ -836,3 +1140,35 @@ class ActivationProgramApp:
         if self._auto_refresh_job:
             self.root.after_cancel(self._auto_refresh_job)
             self._auto_refresh_job = None
+
+    def _schedule_initial_connection_attempts(self) -> None:
+        self._cancel_initial_connection_attempts()
+        self._initial_connection_completed = False
+        self._initial_connection_in_progress = False
+        for delay in (0, 10000, 20000):
+            job_id = self.root.after(delay, self._attempt_initial_connection)
+            self._initial_connection_job_ids.append(job_id)
+
+    def _cancel_initial_connection_attempts(self) -> None:
+        for job_id in self._initial_connection_job_ids:
+            try:
+                self.root.after_cancel(job_id)
+            except tk.TclError:
+                continue
+        self._initial_connection_job_ids.clear()
+
+    def _attempt_initial_connection(self) -> None:
+        if self._initial_connection_completed or self._initial_connection_in_progress:
+            return
+        self._initial_connection_in_progress = True
+
+        def on_success() -> None:
+            self._initial_connection_completed = True
+            self._initial_connection_in_progress = False
+            self._cancel_initial_connection_attempts()
+            self._refresh_all()
+
+        def on_error(_exc: Exception) -> None:
+            self._initial_connection_in_progress = False
+
+        self._test_connection(silent=True, on_success=on_success, on_error=on_error)

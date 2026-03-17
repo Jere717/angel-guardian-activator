@@ -10,6 +10,7 @@ from activator.constants import DEFAULT_BASE_URL, DEFAULT_REFRESH_SECONDS, SETTI
 @dataclass
 class AppSettings:
     base_url: str
+    auth_token: str
     auto_refresh: bool
     refresh_seconds: int
     window_geometry: str
@@ -25,6 +26,7 @@ def load_settings() -> AppSettings:
             data = {}
     return AppSettings(
         base_url=data.get("base_url", DEFAULT_BASE_URL),
+        auth_token=data.get("auth_token", ""),
         auto_refresh=bool(data.get("auto_refresh", False)),
         refresh_seconds=int(data.get("refresh_seconds", DEFAULT_REFRESH_SECONDS)),
         window_geometry=data.get("window_geometry", ""),

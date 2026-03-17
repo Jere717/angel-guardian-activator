@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 
-APP_TITLE = "Angel Guardian - Programador de Activacion"
+APP_TITLE = "Angel Guardian - Activador de Usuarios"
 SETTINGS_FILE = "settings.json"
 DEFAULT_BASE_URL = "http://localhost:8000"
 DEFAULT_REFRESH_SECONDS = 30
