@@ -70,6 +70,7 @@ class ActivationProgramApp:
         self.selected_fcm_error_var = tk.StringVar(value="-")
         self.selected_fcm_age_var = tk.StringVar(value="-")
         self.selected_device_var = tk.StringVar(value="-")
+        self.selected_device_count_var = tk.StringVar(value="-")
         self.selected_activated_at_var = tk.StringVar(value="-")
 
         self._qr_photo: Optional[ImageTk.PhotoImage] = None
@@ -317,9 +318,9 @@ class ActivationProgramApp:
         ttk.Combobox(
             search_frame,
             textvariable=self.search_field_var,
-            values=["Todos", "DNI", "Nombre", "Apellido", "Rol", "ID", "Device", "Año"],
+            values=["Todos", "DNI", "Nombre", "Apellido", "Rol", "ID", "Dispositivos", "Año"],
             state="readonly",
-            width=10,
+            width=12,
         ).pack(side="left")
         ttk.Label(search_frame, text="Estado:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
         ttk.Combobox(
@@ -341,7 +342,7 @@ class ActivationProgramApp:
             "role",
             "initial_grade",
             "activated",
-            "device_id",
+            "device_count",
             "activated_at",
         )
         self.tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="browse")
@@ -352,7 +353,7 @@ class ActivationProgramApp:
         self.tree.heading("role", text="Rol")
         self.tree.heading("initial_grade", text="Año inicial")
         self.tree.heading("activated", text="Activado")
-        self.tree.heading("device_id", text="Device")
+        self.tree.heading("device_count", text="Dispositivos")
         self.tree.heading("activated_at", text="Fecha activacion")
 
         self.tree.column("user_id", width=60, anchor="center")
@@ -362,7 +363,7 @@ class ActivationProgramApp:
         self.tree.column("role", width=80, anchor="center")
         self.tree.column("initial_grade", width=80, anchor="center")
         self.tree.column("activated", width=90, anchor="center")
-        self.tree.column("device_id", width=90, anchor="center")
+        self.tree.column("device_count", width=90, anchor="center")
         self.tree.column("activated_at", width=160)
 
         self.tree.tag_configure("ok", background="#ECFDF3")
@@ -451,7 +452,8 @@ class ActivationProgramApp:
         self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 10)
         self._detail_line(card, "FCM error", self.selected_fcm_error_var, 11)
         self._detail_line(card, "Device ID", self.selected_device_var, 12)
-        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 13)
+        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 13)
+        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 14)
 
         button_row = ttk.Frame(parent, style="Card.TFrame")
         button_row.pack(fill="x", pady=(8, 0))
@@ -571,6 +573,7 @@ class ActivationProgramApp:
 
         settings = AppSettings(
             base_url=self.base_url_var.get().strip() or self._settings.base_url,
+            auth_token=self.api.auth_token or self._settings.auth_token,
             auto_refresh=self.auto_refresh_var.get(),
             refresh_seconds=refresh_seconds,
             window_geometry=self.root.winfo_geometry(),
@@ -974,6 +977,7 @@ class ActivationProgramApp:
         self.selected_fcm_error_var.set("-")
         self.selected_fcm_age_var.set("-")
         self.selected_device_var.set("-")
+        self.selected_device_count_var.set("-")
         self.selected_activated_at_var.set("-")
         self._clear_qr()
 
@@ -1008,6 +1012,7 @@ class ActivationProgramApp:
         self.selected_fcm_age_var.set(self._format_age(fcm_updated_at))
         self.selected_fcm_error_var.set(user.get("fcm_last_error") or "-")
         self.selected_device_var.set(str(user.get("device_id") or "-"))
+        self.selected_device_count_var.set(str(user.get("device_count") or "-"))
         self.selected_activated_at_var.set(user.get("activated_at") or "-")
 
         if user.get("activated"):
@@ -1074,14 +1079,15 @@ class ActivationProgramApp:
                     haystack = f"{user.get('role','')}"
                 elif search_field == "ID":
                     haystack = f"{user.get('user_id')}"
-                elif search_field == "Device":
-                    haystack = f"{user.get('device_id') or ''}"
+                elif search_field == "Dispositivos":
+                    haystack = str(user.get('device_count')) if user.get('device_count') is not None else ''
                 elif search_field == "Año":
                     haystack = f"{user.get('initial_grade') or ''}"
                 else:
                     haystack = (
                         f"{user.get('user_id')} {user.get('dni','')} {user.get('first_name','')} "
-                        f"{user.get('last_name','')} {user.get('role','')} {user.get('device_id') or ''} "
+                        f"{user.get('last_name','')} {user.get('role','')} "
+                        f"{str(user.get('device_count')) if user.get('device_count') is not None else ''} "
                         f"{user.get('initial_grade') or ''}"
                     )
                 haystack = haystack.lower()
@@ -1102,7 +1108,7 @@ class ActivationProgramApp:
                 user.get("role", "-"),
                 str(grade_value) if grade_value is not None else "-",
                 "Si" if activated else "No",
-                user.get("device_id") or "-",
+                str(user.get("device_count")) if user.get("device_count") is not None else "-",
                 user.get("activated_at") or "-",
             )
             tag = "ok" if activated else "pending"
