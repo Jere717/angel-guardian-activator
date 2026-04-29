@@ -4,5 +4,6 @@
   "auto_refresh": false,
   "refresh_seconds": 13,
   "window_geometry": "1920x1003+0+77",
-  "discovered_ip": "192.168.1.100"
+  "discovered_ip": "",
+  "last_known_ip": "192.168.1.100"
 }

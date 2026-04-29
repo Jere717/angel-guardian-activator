@@ -15,6 +15,7 @@ class AppSettings:
     refresh_seconds: int
     window_geometry: str
     discovered_ip: str = ""  # IP descubierta via beacon (diagnostics)
+    last_known_ip: str = ""  # Última IP que funcionó (para reconexión después de reinicio servidor)
 
 
 def load_settings() -> AppSettings:
@@ -32,6 +33,7 @@ def load_settings() -> AppSettings:
         refresh_seconds=int(data.get("refresh_seconds", DEFAULT_REFRESH_SECONDS)),
         window_geometry=data.get("window_geometry", ""),
         discovered_ip=data.get("discovered_ip", ""),
+        last_known_ip=data.get("last_known_ip", ""),
     )
 
 

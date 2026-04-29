@@ -15,12 +15,188 @@ from activator.constants import (
     DEFAULT_REFRESH_SECONDS,
     BEACON_DISCOVERY_TIMEOUT,
     BEACON_FALLBACK_IP,
+    FIELD_DESCRIPTIONS,
 )
 from activator.qr import build_activation_qr_data, build_qr_photo, build_server_qr_data
 from activator.settings import AppSettings, load_settings, save_settings
 from activator.theme import apply_theme
 
 logger = logging.getLogger(__name__)
+
+
+class TooltipManager:
+    """Reusable tooltip manager that keeps a single Toplevel alive."""
+
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.tipwindow: Optional[tk.Toplevel] = None
+        self.label: Optional[tk.Label] = None
+        self._bindings: Dict[tk.Widget, List[tuple[str, str]]] = {}
+        self._tooltips: Dict[tk.Widget, dict[str, object]] = {}
+        self._after_id: Optional[str] = None
+        self._scheduled_widget: Optional[tk.Widget] = None
+        self._active_widget: Optional[tk.Widget] = None
+        self._palette = {
+            "tooltip_bg": "#FFF8F0",
+            "tooltip_fg": "#5B4338",
+            "tooltip_border": "#E4CBB9",
+        }
+
+    def bind(self, widget: tk.Widget, text: str, delay: int = 500) -> None:
+        if not text:
+            return
+
+        self._tooltips[widget] = {"text": text, "delay": max(0, int(delay))}
+        bindings = [
+            ("<Enter>", widget.bind("<Enter>", lambda _event, w=widget: self._on_enter(w), add="+")),
+            ("<Leave>", widget.bind("<Leave>", lambda _event, w=widget: self._on_leave(w), add="+")),
+            ("<Motion>", widget.bind("<Motion>", lambda event, w=widget: self._on_motion(w, event), add="+")),
+            ("<Destroy>", widget.bind("<Destroy>", lambda _event, w=widget: self._on_destroy(w), add="+")),
+        ]
+        self._bindings[widget] = [(sequence, bind_id) for sequence, bind_id in bindings if bind_id]
+
+    def destroy(self) -> None:
+        self._cancel_pending_show()
+        self._hide()
+        for widget, bindings in list(self._bindings.items()):
+            for sequence, bind_id in bindings:
+                try:
+                    widget.unbind(sequence, bind_id)
+                except tk.TclError:
+                    continue
+        self._bindings.clear()
+        self._tooltips.clear()
+
+    def set_palette(self, palette: Dict[str, str]) -> None:
+        self._palette = {
+            "tooltip_bg": palette.get("tooltip_bg", self._palette["tooltip_bg"]),
+            "tooltip_fg": palette.get("tooltip_fg", self._palette["tooltip_fg"]),
+            "tooltip_border": palette.get("tooltip_border", self._palette["tooltip_border"]),
+        }
+        if self.label is not None:
+            try:
+                self.label.configure(
+                    background=self._palette["tooltip_bg"],
+                    foreground=self._palette["tooltip_fg"],
+                    highlightbackground=self._palette["tooltip_border"],
+                    highlightcolor=self._palette["tooltip_border"],
+                )
+            except tk.TclError:
+                return
+
+    def _on_enter(self, widget: tk.Widget) -> None:
+        tooltip = self._tooltips.get(widget)
+        if not tooltip:
+            return
+        self._cancel_pending_show()
+        self._active_widget = None
+        self._scheduled_widget = widget
+        try:
+            self._after_id = self.root.after(int(tooltip["delay"]), lambda w=widget: self._show(w))
+        except (tk.TclError, RuntimeError):
+            self._after_id = None
+            self._scheduled_widget = None
+
+    def _on_leave(self, widget: tk.Widget) -> None:
+        if self._scheduled_widget is widget:
+            self._scheduled_widget = None
+        self._cancel_pending_show()
+        if self._active_widget is widget:
+            self._hide()
+
+    def _on_motion(self, widget: tk.Widget, event: tk.Event) -> None:
+        if self._active_widget is not widget or self.tipwindow is None:
+            return
+        try:
+            self.tipwindow.geometry(f"+{event.x_root + 10}+{event.y_root + 10}")
+        except tk.TclError:
+            self._hide()
+
+    def _on_destroy(self, widget: tk.Widget) -> None:
+        self._tooltips.pop(widget, None)
+        self._bindings.pop(widget, None)
+        if self._scheduled_widget is widget:
+            self._scheduled_widget = None
+        if self._active_widget is widget:
+            self._hide()
+
+    def _cancel_pending_show(self) -> None:
+        if not self._after_id:
+            return
+        try:
+            self.root.after_cancel(self._after_id)
+        except (tk.TclError, RuntimeError):
+            pass
+        self._after_id = None
+
+    def _ensure_tipwindow(self) -> Optional[tk.Toplevel]:
+        if self.tipwindow is not None:
+            try:
+                if self.tipwindow.winfo_exists():
+                    return self.tipwindow
+            except tk.TclError:
+                pass
+            self.tipwindow = None
+            self.label = None
+
+        try:
+            self.tipwindow = tk.Toplevel(self.root)
+            self.tipwindow.wm_overrideredirect(True)
+            self.tipwindow.attributes("-topmost", True)
+            self.label = tk.Label(
+                self.tipwindow,
+                justify="left",
+                background=self._palette["tooltip_bg"],
+                foreground=self._palette["tooltip_fg"],
+                relief="solid",
+                borderwidth=1,
+                highlightthickness=1,
+                highlightbackground=self._palette["tooltip_border"],
+                highlightcolor=self._palette["tooltip_border"],
+                font=("Segoe UI", 9),
+                wraplength=250,
+                padx=8,
+                pady=6,
+            )
+            self.label.pack()
+            self.tipwindow.withdraw()
+        except (tk.TclError, RuntimeError):
+            self.tipwindow = None
+            self.label = None
+        return self.tipwindow
+
+    def _show(self, widget: tk.Widget) -> None:
+        self._after_id = None
+        tooltip = self._tooltips.get(widget)
+        if not tooltip or self._scheduled_widget is not widget or not widget.winfo_exists():
+            return
+
+        tipwindow = self._ensure_tipwindow()
+        if tipwindow is None or self.label is None:
+            return
+
+        try:
+            x = widget.winfo_rootx() + 10
+            y = widget.winfo_rooty() + widget.winfo_height() + 5
+            self.label.configure(text=str(tooltip["text"]))
+            tipwindow.geometry(f"+{x}+{y}")
+            tipwindow.deiconify()
+            tipwindow.lift()
+            self._active_widget = widget
+            self._scheduled_widget = None
+        except (tk.TclError, RuntimeError):
+            self._hide()
+
+    def _hide(self) -> None:
+        self._active_widget = None
+        if self.tipwindow is None:
+            return
+        try:
+            if self.tipwindow.winfo_exists():
+                self.tipwindow.withdraw()
+        except tk.TclError:
+            self.tipwindow = None
+            self.label = None
 
 
 def _parse_grade(value: str) -> Optional[int]:
@@ -42,6 +218,7 @@ class ActivationProgramApp:
         self.root.minsize(1080, 720)
 
         self._settings = load_settings()
+        self._tooltip_manager = TooltipManager(self.root)
         if self._settings.window_geometry:
             self.root.geometry(self._settings.window_geometry)
 
@@ -85,8 +262,10 @@ class ActivationProgramApp:
 
         self._qr_photo: Optional[ImageTk.PhotoImage] = None
         self._server_qr_photo: Optional[ImageTk.PhotoImage] = None
+        self._last_server_qr_data = ""
         self._qr_expires_at: Optional[datetime] = None
         self._qr_countdown_job: Optional[str] = None
+        self._server_qr_refresh_job: Optional[str] = None
         self._users: Dict[int, dict] = {}
         self._rows: Dict[int, str] = {}
         self._auto_refresh_job: Optional[str] = None
@@ -110,6 +289,7 @@ class ActivationProgramApp:
         style = ttk.Style()
         self.colors, self.fonts = apply_theme(style, self.root)
         self.root.configure(background=self.colors["bg"])
+        self._tooltip_manager.set_palette(self.colors)
 
     def _build_ui(self) -> None:
         main = ttk.Frame(self.root, style="App.TFrame")
@@ -186,14 +366,14 @@ class ActivationProgramApp:
         return frame
 
     def _build_home_view(self, frame: ttk.Frame) -> None:
-        ttk.Label(frame, text="Inicio", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(frame, text="Inicio", style="PageTitle.TLabel").pack(anchor="w")
         ttk.Label(
             frame,
             text="Accesos rapidos para las tareas principales.",
-            style="Muted.TLabel",
+            style="PageMuted.TLabel",
         ).pack(anchor="w", pady=(0, 12))
 
-        status_card = ttk.Frame(frame, padding=12, style="Card.TFrame")
+        status_card = ttk.Frame(frame, padding=14, style="Panel.TFrame")
         status_card.pack(fill="x", pady=(0, 12))
         ttk.Label(status_card, text="Estado de conexion", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Button(
@@ -250,7 +430,7 @@ class ActivationProgramApp:
             widget.configure(cursor="hand2")
 
     def _build_users_view(self, parent: ttk.Frame) -> None:
-        create_panel = ttk.Frame(parent, padding=14, style="Card.TFrame")
+        create_panel = ttk.Frame(parent, padding=14, style="Panel.TFrame")
         create_panel.pack(fill="x")
         ttk.Label(create_panel, text="Crear usuario", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(create_panel, text="Registra estudiantes, personal o familiar para generar codigos.", style="Muted.TLabel").grid(
@@ -287,18 +467,18 @@ class ActivationProgramApp:
             row=3, column=6, sticky="w", padx=(16, 0)
         )
 
-        list_card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        list_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
         list_card.pack(fill="both", expand=True, pady=(12, 0))
         self._build_user_list(list_card)
 
     def _build_details_view(self, parent: ttk.Frame) -> None:
-        card = ttk.Frame(parent, padding=12, style="Card.TFrame")
-        card.pack(fill="both", expand=True)
-        body = self._build_scrollable_panel(card)
+        container = ttk.Frame(parent, style="App.TFrame")
+        container.pack(fill="both", expand=True)
+        body = self._build_scrollable_panel(container)
         self._build_details_panel(body)
 
     def _build_config_view(self, parent: ttk.Frame) -> None:
-        conn = ttk.Frame(parent, padding=14, style="Card.TFrame")
+        conn = ttk.Frame(parent, padding=14, style="Panel.TFrame")
         conn.pack(fill="x")
         ttk.Label(conn, text="Servidor API", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(conn, textvariable=self.connection_var, style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
@@ -317,9 +497,9 @@ class ActivationProgramApp:
         ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
         ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
 
-        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Frame(parent, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
-        server_card = ttk.Frame(parent, padding=14, style="Card.TFrame")
+        server_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
         server_card.pack(fill="x")
         ttk.Label(server_card, text="QR del Servidor", style="Section.TLabel").pack(anchor="w")
         ttk.Label(
@@ -346,7 +526,7 @@ class ActivationProgramApp:
             foreground=self.colors["muted"],
         )
         self.server_qr_label.pack(anchor="w", pady=(4, 0))
-        self._refresh_server_qr()
+        self._refresh_server_qr(force=True)
 
     def _build_user_list(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text="Usuarios", style="Section.TLabel").grid(row=0, column=0, sticky="w")
@@ -354,7 +534,7 @@ class ActivationProgramApp:
             row=1, column=0, columnspan=6, sticky="w", pady=(0, 8)
         )
 
-        search_frame = ttk.Frame(parent, style="Card.TFrame")
+        search_frame = ttk.Frame(parent, style="Toolbar.TFrame")
         search_frame.grid(row=2, column=0, columnspan=6, sticky="ew")
         ttk.Entry(search_frame, textvariable=self.search_var, width=30).pack(side="left")
         ttk.Label(search_frame, text="Buscar por:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
@@ -409,8 +589,8 @@ class ActivationProgramApp:
         self.tree.column("device_count", width=90, anchor="center")
         self.tree.column("activated_at", width=160)
 
-        self.tree.tag_configure("ok", background="#ECFDF3")
-        self.tree.tag_configure("pending", background="#FEF3C7")
+        self.tree.tag_configure("ok", background=self.colors["ok_soft"])
+        self.tree.tag_configure("pending", background=self.colors["pending_soft"])
 
         scrollbar = ttk.Scrollbar(parent, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -418,7 +598,7 @@ class ActivationProgramApp:
         self.tree.grid(row=3, column=0, columnspan=5, sticky="nsew", pady=(8, 0))
         scrollbar.grid(row=3, column=5, sticky="ns", pady=(8, 0))
 
-        actions = ttk.Frame(parent, style="Card.TFrame")
+        actions = ttk.Frame(parent, style="Toolbar.TFrame")
         actions.grid(row=4, column=0, columnspan=5, sticky="ew", pady=(8, 0))
         self.refresh_btn = ttk.Button(actions, text="Refrescar todo", style="Ghost.TButton", command=self._refresh_all)
         self.refresh_btn.pack(side="left")
@@ -431,14 +611,14 @@ class ActivationProgramApp:
         parent.columnconfigure(0, weight=1)
 
     def _build_scrollable_panel(self, parent: ttk.Frame) -> ttk.Frame:
-        canvas = tk.Canvas(parent, bg=self.colors["card"], highlightthickness=0, borderwidth=0)
+        canvas = tk.Canvas(parent, bg=self.colors["bg"], highlightthickness=0, borderwidth=0)
         scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=scrollbar.set)
 
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        body = ttk.Frame(canvas, padding=12, style="Card.TFrame")
+        body = ttk.Frame(canvas, padding=12, style="App.TFrame")
         window_id = canvas.create_window((0, 0), window=body, anchor="nw")
 
         def on_body_configure(_event):
@@ -474,12 +654,12 @@ class ActivationProgramApp:
         return body
 
     def _build_details_panel(self, parent: ttk.Frame) -> None:
-        ttk.Label(parent, text="Detalle de usuario", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(parent, text="Usa este panel para generar o reactivar codigos de usuario.", style="Muted.TLabel").pack(
+        ttk.Label(parent, text="Detalle de usuario", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(parent, text="Usa este panel para generar o reactivar codigos de usuario.", style="PageMuted.TLabel").pack(
             anchor="w", pady=(0, 8)
         )
 
-        card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        card = ttk.Frame(parent, padding=16, style="Panel.TFrame")
         card.pack(fill="x")
 
         self._detail_line(card, "ID", self.selected_id_var, 0)
@@ -488,17 +668,17 @@ class ActivationProgramApp:
         self._detail_line(card, "Apellido", self.selected_last_name_var, 3)
         self._detail_line(card, "Rol", self.selected_role_var, 4)
         self._detail_line(card, "Grado inicial", self.selected_grade_var, 5)
-        self._detail_line(card, "Cuenta activa", self.selected_account_var, 6)
-        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 7)
-        self._detail_line(card, "FCM activo", self.selected_fcm_var, 8)
-        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 9)
-        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 10)
-        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 11)
-        self._detail_line(card, "Device ID", self.selected_device_var, 12)
-        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 13)
+        self._detail_line(card, "Cuenta activa", self.selected_account_var, 6, FIELD_DESCRIPTIONS.get("Cuenta activa"))
+        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 7, FIELD_DESCRIPTIONS.get("Dispositivo activado"))
+        self._detail_line(card, "FCM activo", self.selected_fcm_var, 8, FIELD_DESCRIPTIONS.get("FCM activo"))
+        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 9, FIELD_DESCRIPTIONS.get("FCM actualizado"))
+        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 10, FIELD_DESCRIPTIONS.get("FCM antiguedad"))
+        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 11, FIELD_DESCRIPTIONS.get("FCM error"))
+        self._detail_line(card, "Device ID", self.selected_device_var, 12, FIELD_DESCRIPTIONS.get("Device ID"))
+        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 13, FIELD_DESCRIPTIONS.get("Dispositivos registrados"))
         self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 14)
 
-        button_row = ttk.Frame(parent, style="Card.TFrame")
+        button_row = ttk.Frame(parent, style="App.TFrame")
         button_row.pack(fill="x", pady=(8, 0))
         self.generate_btn = ttk.Button(
             button_row,
@@ -510,10 +690,10 @@ class ActivationProgramApp:
         self.clear_btn = ttk.Button(button_row, text="Limpiar QR", style="Ghost.TButton", command=self._clear_qr)
         self.clear_btn.pack(side="left", padx=(8, 0))
 
-        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Frame(parent, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
-        ttk.Label(parent, text="QR de Activacion de Usuario", style="Section.TLabel").pack(anchor="w")
-        qr_card = ttk.Frame(parent, padding=12, style="Card.TFrame")
+        ttk.Label(parent, text="QR de Activacion de Usuario", style="PageSection.TLabel").pack(anchor="w")
+        qr_card = ttk.Frame(parent, padding=16, style="Panel.TFrame")
         qr_card.pack(fill="both", expand=True)
 
         ttk.Label(qr_card, text="Codigo", style="Muted.TLabel").pack(anchor="w")
@@ -562,8 +742,8 @@ class ActivationProgramApp:
             color = f"#{r:02x}{g:02x}{b:02x}"
             canvas.create_line(0, i, width, i, fill=color)
 
-        canvas.create_oval(width - 220, -80, width + 80, 160, fill=self.colors["header_orb_1"], outline="")
-        canvas.create_oval(width - 140, 10, width + 140, 280, fill=self.colors["header_orb_2"], outline="")
+        canvas.create_oval(width - 190, -52, width + 28, 128, fill=self.colors["header_orb_1"], outline="")
+        canvas.create_oval(width - 76, 8, width + 112, 192, fill=self.colors["header_orb_2"], outline="")
 
         canvas.create_text(
             24,
@@ -578,12 +758,31 @@ class ActivationProgramApp:
             68,
             text="Gestion de usuarios y QR",
             anchor="w",
-            fill="#D6E2F0",
+            fill=self.colors["header_subtext"],
             font=self.fonts["small"],
         )
 
-    def _detail_line(self, parent: ttk.Frame, label: str, var: tk.StringVar, row: int) -> None:
-        ttk.Label(parent, text=label, style="Muted.TLabel").grid(row=row, column=0, sticky="w")
+    def _detail_line(
+        self, parent: ttk.Frame, label: str, var: tk.StringVar, row: int, description: Optional[str] = None
+    ) -> None:
+        label_frame = ttk.Frame(parent, style="Row.TFrame")
+        label_frame.grid(row=row, column=0, sticky="w")
+        
+        ttk.Label(label_frame, text=label, style="Muted.TLabel").pack(side="left")
+        
+        if description:
+            help_icon = tk.Label(
+                label_frame,
+                text="?",
+                font=("Segoe UI", 9, "bold"),
+                foreground=self.colors["accent_dark"],
+                background=self.colors["card"],
+                width=2,
+                cursor="hand2",
+            )
+            help_icon.pack(side="left", padx=(4, 0))
+            self._tooltip_manager.bind(help_icon, description, delay=300)
+        
         ttk.Label(parent, textvariable=var).grid(row=row, column=1, sticky="w", padx=(12, 0))
         parent.columnconfigure(1, weight=1)
 
@@ -594,7 +793,7 @@ class ActivationProgramApp:
         self.search_field_var.trace_add("write", lambda *_: self._render_user_list())
         self.filter_var.trace_add("write", lambda *_: self._render_user_list())
         self.role_var.trace_add("write", lambda *_: self._toggle_grade_field())
-        self.base_url_var.trace_add("write", lambda *_: self._refresh_server_qr())
+        self.base_url_var.trace_add("write", lambda *_: self._schedule_server_qr_refresh())
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _toggle_grade_field(self) -> None:
@@ -627,15 +826,18 @@ class ActivationProgramApp:
             refresh_seconds=refresh_seconds,
             window_geometry=self.root.winfo_geometry(),
             discovered_ip=self._settings.discovered_ip,
+            last_known_ip=self._settings.last_known_ip,
         )
         save_settings(settings)
         self._settings = settings
         self.api.set_base_url(settings.base_url)
-        self._refresh_server_qr()
+        self._refresh_server_qr(force=True)
         self._set_status("Configuracion guardada.")
 
     def _on_close(self) -> None:
         self._save_settings()
+        self._cancel_server_qr_refresh()
+        self._tooltip_manager.destroy()
         self._cancel_initial_connection_attempts()
         self.root.destroy()
 
@@ -739,6 +941,7 @@ class ActivationProgramApp:
 
         def _success(_):
             self.connection_var.set("Conectado")
+            self._save_successful_ip()  # ← Guardar IP exitosa
             if on_success:
                 on_success()
 
@@ -1180,20 +1383,43 @@ class ActivationProgramApp:
         self.qr_label.configure(image=self._qr_photo, text="")
         self.qr_label.image = self._qr_photo
 
-    def _refresh_server_qr(self) -> None:
+    def _schedule_server_qr_refresh(self, delay_ms: int = 180) -> None:
+        self._cancel_server_qr_refresh()
+        try:
+            self._server_qr_refresh_job = self.root.after(delay_ms, self._refresh_server_qr)
+        except (tk.TclError, RuntimeError):
+            self._server_qr_refresh_job = None
+
+    def _cancel_server_qr_refresh(self) -> None:
+        if not self._server_qr_refresh_job:
+            return
+        try:
+            self.root.after_cancel(self._server_qr_refresh_job)
+        except tk.TclError:
+            pass
+        self._server_qr_refresh_job = None
+
+    def _refresh_server_qr(self, force: bool = False) -> None:
+        self._server_qr_refresh_job = None
         qr_data = build_server_qr_data(self.base_url_var.get())
         self.server_qr_data_var.set(qr_data)
         if not hasattr(self, "server_qr_label"):
+            return
+        if not force and qr_data == self._last_server_qr_data and self._server_qr_photo is not None:
+            self.server_qr_label.configure(image=self._server_qr_photo, text="")
+            self.server_qr_label.image = self._server_qr_photo
             return
         try:
             self._server_qr_photo = build_qr_photo(qr_data)
         except Exception as exc:
             self._server_qr_photo = None
+            self._last_server_qr_data = ""
             self.server_qr_label.configure(image="", text="No se pudo generar el QR del servidor")
             self.server_qr_label.image = None
             self._set_status(f"Error generando QR del servidor: {exc}")
             return
 
+        self._last_server_qr_data = qr_data
         self.server_qr_label.configure(image=self._server_qr_photo, text="")
         self.server_qr_label.image = self._server_qr_photo
 
@@ -1256,7 +1482,28 @@ class ActivationProgramApp:
             self._attempt_initial_connection()
 
     def _apply_beacon_fallback(self) -> None:
-        logger.warning("Beacon not found, using fallback IP: %s", BEACON_FALLBACK_IP)
+        """
+        Si no se encuentra beacon, intenta usar la última IP conocida.
+        Si no hay última IP, usa el fallback hardcodeado.
+        """
+        # Intentar usar última IP conocida
+        last_ip = self._settings.last_known_ip or ""
+        if last_ip:
+            logger.warning("Beacon not found. Trying last known IP: %s", last_ip)
+            fallback_url = f"http://{last_ip}:8000"
+            self.base_url_var.set(fallback_url)
+            self.api.set_base_url(fallback_url)
+            self._settings.base_url = fallback_url
+            self._settings.discovered_ip = ""
+            self.discovered_ip_var.set(f"{last_ip} (guardada)")
+            save_settings(self._settings)
+            self._set_status(f"Usando IP guardada: {last_ip}")
+            if not self._initial_connection_completed:
+                self._attempt_initial_connection()
+            return
+        
+        # Si no hay última IP, usar fallback hardcodeado
+        logger.warning("Beacon not found, no last known IP. Using fallback: %s", BEACON_FALLBACK_IP)
         fallback_url = f"http://{BEACON_FALLBACK_IP}:8000"
         self.base_url_var.set(fallback_url)
         self.api.set_base_url(fallback_url)
@@ -1267,6 +1514,23 @@ class ActivationProgramApp:
         self._set_status(f"Usando IP respaldo: {BEACON_FALLBACK_IP}")
         if not self._initial_connection_completed:
             self._attempt_initial_connection()
+
+    def _save_successful_ip(self) -> None:
+        """
+        Guarda la IP actual como la última IP conocida que funcionó.
+        Se debe llamar cuando la conexión es exitosa.
+        """
+        base_url = self.base_url_var.get().strip()
+        if "://" in base_url:
+            try:
+                ip_part = base_url.split("://")[1].split(":")[0]
+                if ip_part and ip_part != "localhost":
+                    if self._settings.last_known_ip != ip_part:
+                        self._settings.last_known_ip = ip_part
+                        save_settings(self._settings)
+                        logger.info("Saved successful IP: %s", ip_part)
+            except Exception as e:
+                logger.debug("Error saving IP: %s", e)
 
     def _schedule_initial_connection_attempts(self) -> None:
         self._cancel_initial_connection_attempts()

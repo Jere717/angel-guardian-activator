@@ -22,3 +22,15 @@ def _resolve_base_dir() -> Path:
 
 
 SETTINGS_PATH = _resolve_base_dir() / SETTINGS_FILE
+
+# Field descriptions for detailed user view
+FIELD_DESCRIPTIONS = {
+    "Cuenta activa": "Estado de la cuenta del usuario en el sistema. Si está ACTIVA: puede crear dispositivos y recibir alertas. Si está INACTIVA: no puede acceder ni recibir notificaciones (cuenta bloqueada o suspendida).",
+    "Dispositivo activado": "Estado del dispositivo registrado. Si está ACTIVADO: puede recibir alertas en tiempo real. Si está DESACTIVADO: no recibe notificaciones, aunque la cuenta esté activa.",
+    "FCM activo": "Firebase Cloud Messaging habilitado. Indica si el dispositivo puede recibir notificaciones push.",
+    "FCM actualizado": "Última fecha y hora en que se actualizó el estado de FCM del dispositivo.",
+    "FCM antiguedad": "Tiempo transcurrido desde la última actualización de FCM. Ayuda a detectar dispositivos desincronizados.",
+    "FCM error": "Último error registrado al intentar enviar notificaciones push. Puede indicar problemas de conectividad o configuración.",
+    "Device ID": "Identificador único del dispositivo. Se genera al activar la app por primera vez.",
+    "Dispositivos registrados": "Cantidad total de dispositivos registrados para este usuario.",
+}

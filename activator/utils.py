@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def _is_usable_ipv4(ip: str | None) -> bool:
-    """Verifica si una IP es un dirección IPv4 v\u00e1lida y \u00fatil."""
+    """Verifica si una IP es una dirección IPv4 válida y útil."""
     if not ip:
         return False
     try:
@@ -36,7 +36,7 @@ def _is_virtual_interface(iface_name: str) -> bool:
         iface_name: Nombre de la interfaz de red
         
     Returns:
-        True si es virtual, False si es f\u00edsica
+        True si es virtual, False si es física
     """
     virtual_patterns = {
         'vmware', 'virtualbox', 'vbox', 'docker', 'br-', 'veth',
@@ -49,15 +49,58 @@ def _is_virtual_interface(iface_name: str) -> bool:
 
 def get_local_ip() -> Optional[str]:
     """
-    Obtiene la direcci\u00f3n IP local del activador de forma robusta y multiplataforma.
-    \u00d3ptimo para descubrir la IP de la interfaz con salida a internet.
+    Obtiene la dirección IP local del activador de forma robusta y multiplataforma.
+    Óptimo para descubrir la IP de la interfaz con salida a internet.
     
-    M\u00e9todo: Consulta al stack de red del SO (Linux/Windows) qu\u00e9 IP usar\u00eda para 
+    Método: Consulta al stack de red del SO (Linux/Windows) qué IP usaría para 
     conectarse a internet, evitando interfaces virtuales.
     
     Returns:
-        IP local v\u00e1lida (ej: \"10.0.20.232\") o None si no se encuentra
-    \"\"\"\n    # M\u00e9todo: Socket UDP (ROBUSTO - Funciona igual en Linux/Windows)\n    # Consulta la tabla de ruteo del SO sin enviar datos reales\n    try:\n        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)\n        try:\n            # Conecta a una IP externa para forzar al OS a elegir la interfaz\n            # con salida a internet. No env\u00eda datos reales.\n            sock.connect((\"8.8.8.8\", 80))\n            ip = sock.getsockname()[0]\n            if _is_usable_ipv4(ip):\n                logger.debug(\"Local IP detected via UDP socket method: %s\", ip)\n                return ip\n        finally:\n            sock.close()\n    except Exception as e:\n        logger.debug(\"UDP socket method failed: %s\", e)\n    \n    logger.warning(\"Could not determine local IP address\")\n    return None
+        IP local válida (ej: "10.0.20.232") o None si no se encuentra
+    """
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            ip = sock.getsockname()[0]
+            if _is_usable_ipv4(ip):
+                logger.debug("Local IP detected via UDP socket method: %s", ip)
+                return ip
+        finally:
+            sock.close()
+    except Exception as e:
+        logger.debug("UDP socket method failed: %s", e)
+    
+    logger.warning("Could not determine local IP address")
+    return None
 
 
-def detect_server_ip_from_qr_or_url(url: str) -> Optional[str]:\n    \"\"\"\n    Extrae la IP o hostname del servidor desde una URL.\n    \n    Args:\n        url: URL del servidor (ej: \"http://10.0.20.232:8000\")\n        \n    Returns:\n        La IP o hostname del servidor (ej: \"10.0.20.232\") o None si no se puede extraer\n    \"\"\"\n    if not url:\n        return None\n    \n    try:\n        # Remover protocolo\n        if \"://\" in url:\n            url = url.split(\"://\", 1)[1]\n        \n        # Remover puerto y path\n        url = url.split(\"/\")[0]\n        url = url.split(\":\")[0]\n        \n        # Validar que sea una IP o hostname v\u00e1lido\n        if url and url != \"localhost\":\n            return url\n    except Exception as e:\n        logger.debug(\"Failed to extract server IP from URL: %s\", e)\n    \n    return None
+def detect_server_ip_from_qr_or_url(url: str) -> Optional[str]:
+    """
+    Extrae la IP o hostname del servidor desde una URL.
+    
+    Args:
+        url: URL del servidor (ej: "http://10.0.20.232:8000")
+        
+    Returns:
+        La IP o hostname del servidor (ej: "10.0.20.232") o None si no se puede extraer
+    """
+    if not url:
+        return None
+    
+    try:
+        # Remover protocolo
+        if "://" in url:
+            url = url.split("://", 1)[1]
+        
+        # Remover puerto y path
+        url = url.split("/")[0]
+        url = url.split(":")[0]
+        
+        # Validar que sea una IP o hostname válido
+        if url and url != "localhost":
+            return url
+    except Exception as e:
+        logger.debug("Failed to extract server IP from URL: %s", e)
+    
+    return None
