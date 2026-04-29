@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
@@ -8,11 +9,18 @@ from typing import Dict, List, Optional
 
 from PIL import ImageTk
 
-from activator.api import ApiClient
-from activator.constants import APP_TITLE, DEFAULT_REFRESH_SECONDS
-from activator.qr import build_qr_photo
+from activator.api import ApiClient, BeaconListener
+from activator.constants import (
+    APP_TITLE,
+    DEFAULT_REFRESH_SECONDS,
+    BEACON_DISCOVERY_TIMEOUT,
+    BEACON_FALLBACK_IP,
+)
+from activator.qr import build_activation_qr_data, build_qr_photo, build_server_qr_data
 from activator.settings import AppSettings, load_settings, save_settings
 from activator.theme import apply_theme
+
+logger = logging.getLogger(__name__)
 
 
 def _parse_grade(value: str) -> Optional[int]:
@@ -54,8 +62,10 @@ class ActivationProgramApp:
         self.code_var = tk.StringVar(value="-")
         self.expires_var = tk.StringVar(value="-")
         self.qr_data_var = tk.StringVar(value="-")
+        self.server_qr_data_var = tk.StringVar(value=build_server_qr_data(self._settings.base_url))
         self.status_var = tk.StringVar(value="Listo")
         self.connection_var = tk.StringVar(value="Desconectado")
+        self.discovered_ip_var = tk.StringVar(value=self._settings.discovered_ip or "-")
 
         self.selected_id_var = tk.StringVar(value="-")
         self.selected_dni_var = tk.StringVar(value="-")
@@ -74,6 +84,7 @@ class ActivationProgramApp:
         self.selected_activated_at_var = tk.StringVar(value="-")
 
         self._qr_photo: Optional[ImageTk.PhotoImage] = None
+        self._server_qr_photo: Optional[ImageTk.PhotoImage] = None
         self._qr_expires_at: Optional[datetime] = None
         self._qr_countdown_job: Optional[str] = None
         self._users: Dict[int, dict] = {}
@@ -91,6 +102,7 @@ class ActivationProgramApp:
         if self.auto_refresh_var.get():
             self._schedule_auto_refresh()
 
+        self._discover_beacon()
         self._schedule_initial_connection_attempts()
 
     # -------------------- UI --------------------
@@ -305,6 +317,37 @@ class ActivationProgramApp:
         ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
         ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
 
+        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+
+        server_card = ttk.Frame(parent, padding=14, style="Card.TFrame")
+        server_card.pack(fill="x")
+        ttk.Label(server_card, text="QR del Servidor", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(
+            server_card,
+            text="Paso 1: escanea este QR una sola vez para sincronizar la app movil con el servidor.",
+            style="Muted.TLabel",
+            wraplength=760,
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+        ttk.Label(server_card, text="IP descubierta por beacon", style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(server_card, textvariable=self.discovered_ip_var, background=self.colors["card"]).pack(anchor="w")
+        ttk.Label(server_card, text="QR data", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
+        ttk.Label(
+            server_card,
+            textvariable=self.server_qr_data_var,
+            wraplength=760,
+            justify="left",
+            background=self.colors["card"],
+        ).pack(anchor="w")
+        ttk.Label(server_card, text="QR Code", style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
+        self.server_qr_label = tk.Label(
+            server_card,
+            background=self.colors["card"],
+            foreground=self.colors["muted"],
+        )
+        self.server_qr_label.pack(anchor="w", pady=(4, 0))
+        self._refresh_server_qr()
+
     def _build_user_list(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text="Usuarios", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(parent, text="Selecciona para ver detalles o generar QR.", style="Muted.TLabel").grid(
@@ -432,7 +475,7 @@ class ActivationProgramApp:
 
     def _build_details_panel(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text="Detalle de usuario", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(parent, text="Usa este panel para generar o reactivar codigos.", style="Muted.TLabel").pack(
+        ttk.Label(parent, text="Usa este panel para generar o reactivar codigos de usuario.", style="Muted.TLabel").pack(
             anchor="w", pady=(0, 8)
         )
 
@@ -457,14 +500,19 @@ class ActivationProgramApp:
 
         button_row = ttk.Frame(parent, style="Card.TFrame")
         button_row.pack(fill="x", pady=(8, 0))
-        self.generate_btn = ttk.Button(button_row, text="Generar QR", style="Accent.TButton", command=self._generate_code)
+        self.generate_btn = ttk.Button(
+            button_row,
+            text="Generar QR de Usuario",
+            style="Accent.TButton",
+            command=self._generate_code,
+        )
         self.generate_btn.pack(side="left")
         self.clear_btn = ttk.Button(button_row, text="Limpiar QR", style="Ghost.TButton", command=self._clear_qr)
         self.clear_btn.pack(side="left", padx=(8, 0))
 
         ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
 
-        ttk.Label(parent, text="QR actual", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(parent, text="QR de Activacion de Usuario", style="Section.TLabel").pack(anchor="w")
         qr_card = ttk.Frame(parent, padding=12, style="Card.TFrame")
         qr_card.pack(fill="both", expand=True)
 
@@ -546,6 +594,7 @@ class ActivationProgramApp:
         self.search_field_var.trace_add("write", lambda *_: self._render_user_list())
         self.filter_var.trace_add("write", lambda *_: self._render_user_list())
         self.role_var.trace_add("write", lambda *_: self._toggle_grade_field())
+        self.base_url_var.trace_add("write", lambda *_: self._refresh_server_qr())
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _toggle_grade_field(self) -> None:
@@ -577,10 +626,12 @@ class ActivationProgramApp:
             auto_refresh=self.auto_refresh_var.get(),
             refresh_seconds=refresh_seconds,
             window_geometry=self.root.winfo_geometry(),
+            discovered_ip=self._settings.discovered_ip,
         )
         save_settings(settings)
         self._settings = settings
         self.api.set_base_url(settings.base_url)
+        self._refresh_server_qr()
         self._set_status("Configuracion guardada.")
 
     def _on_close(self) -> None:
@@ -792,8 +843,9 @@ class ActivationProgramApp:
             expires = data.get("expires_at", "-")
             if not code:
                 raise RuntimeError("Respuesta sin codigo")
-            dni = user.get("dni") or ""
-            qr_data = data.get("qr_data") or f"angelguardian://activate?dni={dni}&code={code}"
+
+            dni = str(user.get("dni") or "").strip()
+            qr_data = build_activation_qr_data(dni, code)
 
             self.code_var.set(code)
             self._set_qr_expiration(expires)
@@ -1128,6 +1180,23 @@ class ActivationProgramApp:
         self.qr_label.configure(image=self._qr_photo, text="")
         self.qr_label.image = self._qr_photo
 
+    def _refresh_server_qr(self) -> None:
+        qr_data = build_server_qr_data(self.base_url_var.get())
+        self.server_qr_data_var.set(qr_data)
+        if not hasattr(self, "server_qr_label"):
+            return
+        try:
+            self._server_qr_photo = build_qr_photo(qr_data)
+        except Exception as exc:
+            self._server_qr_photo = None
+            self.server_qr_label.configure(image="", text="No se pudo generar el QR del servidor")
+            self.server_qr_label.image = None
+            self._set_status(f"Error generando QR del servidor: {exc}")
+            return
+
+        self.server_qr_label.configure(image=self._server_qr_photo, text="")
+        self.server_qr_label.image = self._server_qr_photo
+
     def _schedule_auto_refresh(self) -> None:
         self._cancel_auto_refresh()
         try:
@@ -1146,6 +1215,58 @@ class ActivationProgramApp:
         if self._auto_refresh_job:
             self.root.after_cancel(self._auto_refresh_job)
             self._auto_refresh_job = None
+
+    def _discover_beacon(self) -> None:
+        """
+        Intenta descubrir automáticamente la IP del servidor mediante UDP beacon.
+        Se ejecuta en un thread separado para no bloquear la UI.
+        """
+        def discover_in_thread():
+            try:
+                logger.info("Starting beacon discovery...")
+                self.root.after(0, lambda: self._set_status("Descubriendo servidor..."))
+                ip = BeaconListener.discover_ip(timeout=BEACON_DISCOVERY_TIMEOUT)
+            except Exception as e:
+                logger.error(f"Error in beacon discovery: {e}")
+                self.root.after(0, self._apply_beacon_fallback)
+                return
+
+            if ip:
+                self.root.after(0, lambda ip=ip: self._apply_discovered_server(ip))
+                return
+
+            self.root.after(0, self._apply_beacon_fallback)
+
+        # Ejecutar en thread daemon para no bloquear
+        thread = threading.Thread(target=discover_in_thread, daemon=True)
+        thread.start()
+
+    def _apply_discovered_server(self, ip: str) -> None:
+        logger.info("Beacon discovered: %s", ip)
+        new_base_url = f"http://{ip}:8000"
+        self.base_url_var.set(new_base_url)
+        self.api.set_base_url(new_base_url)
+        self._settings.base_url = new_base_url
+        self._settings.discovered_ip = ip
+        self.discovered_ip_var.set(ip)
+        save_settings(self._settings)
+        logger.info("Server discovered at %s", new_base_url)
+        self._set_status(f"Servidor detectado: {ip}")
+        if not self._initial_connection_completed:
+            self._attempt_initial_connection()
+
+    def _apply_beacon_fallback(self) -> None:
+        logger.warning("Beacon not found, using fallback IP: %s", BEACON_FALLBACK_IP)
+        fallback_url = f"http://{BEACON_FALLBACK_IP}:8000"
+        self.base_url_var.set(fallback_url)
+        self.api.set_base_url(fallback_url)
+        self._settings.base_url = fallback_url
+        self._settings.discovered_ip = ""
+        self.discovered_ip_var.set("-")
+        save_settings(self._settings)
+        self._set_status(f"Usando IP respaldo: {BEACON_FALLBACK_IP}")
+        if not self._initial_connection_completed:
+            self._attempt_initial_connection()
 
     def _schedule_initial_connection_attempts(self) -> None:
         self._cancel_initial_connection_attempts()

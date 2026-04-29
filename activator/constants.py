@@ -8,6 +8,12 @@ DEFAULT_REFRESH_SECONDS = 30
 QR_SIZE = 240
 REQUEST_TIMEOUT = 8
 
+# UDP Beacon Discovery Constants
+BEACON_PORT = 5008
+BEACON_DISCOVERY_TIMEOUT = 15  # segundos
+BEACON_FALLBACK_IP = "192.168.1.250"
+BEACON_SERVICE_NAME = "angel_guardian_server"
+
 
 def _resolve_base_dir() -> Path:
     if getattr(sys, "frozen", False):

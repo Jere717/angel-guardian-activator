@@ -1,9 +1,32 @@
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 import qrcode
 from PIL import Image, ImageTk
 
-from activator.constants import QR_SIZE
+from activator.constants import BEACON_FALLBACK_IP, QR_SIZE
+
+
+def build_server_qr_data(base_url: str, *, fallback_ip: str = BEACON_FALLBACK_IP, fallback_port: int = 8000) -> str:
+    raw = str(base_url or "").strip()
+    if raw:
+        parsed = urlsplit(raw if "://" in raw else f"http://{raw}")
+        host = (parsed.hostname or "").strip()
+        port = parsed.port or fallback_port
+        if host:
+            return f"AGSERVER:{host}:{port}"
+    return f"AGSERVER:{fallback_ip}:{fallback_port}"
+
+
+def build_activation_qr_data(dni: str, code: str) -> str:
+    clean_dni = str(dni or "").strip()
+    clean_code = str(code or "").strip()
+    if not clean_dni:
+        raise ValueError("DNI vacio para QR de activacion.")
+    if not clean_code:
+        raise ValueError("Codigo vacio para QR de activacion.")
+    return f"angelguardian://activate?dni={clean_dni}&code={clean_code}"
 
 
 def build_qr_photo(qr_data: str, *, size: int = QR_SIZE) -> ImageTk.PhotoImage:

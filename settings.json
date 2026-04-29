@@ -3,5 +3,6 @@
   "auth_token": "b39c097ad66041d7b3bbccb7b90dde5795ee1c1ffd77cd6a6c100b7569511a1f",
   "auto_refresh": false,
   "refresh_seconds": 13,
-  "window_geometry": "1920x1003+0+77"
+  "window_geometry": "1920x1003+0+77",
+  "discovered_ip": "192.168.1.100"
 }

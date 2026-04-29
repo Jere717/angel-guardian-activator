@@ -14,6 +14,7 @@ class AppSettings:
     auto_refresh: bool
     refresh_seconds: int
     window_geometry: str
+    discovered_ip: str = ""  # IP descubierta via beacon (diagnostics)
 
 
 def load_settings() -> AppSettings:
@@ -30,6 +31,7 @@ def load_settings() -> AppSettings:
         auto_refresh=bool(data.get("auto_refresh", False)),
         refresh_seconds=int(data.get("refresh_seconds", DEFAULT_REFRESH_SECONDS)),
         window_geometry=data.get("window_geometry", ""),
+        discovered_ip=data.get("discovered_ip", ""),
     )
 
 

@@ -1,10 +1,22 @@
 from __future__ import annotations
 
 import json
+import logging
+import select
+import socket
+import time
 
 import requests
 
-from activator.constants import DEFAULT_BASE_URL, REQUEST_TIMEOUT
+from activator.constants import (
+    DEFAULT_BASE_URL,
+    REQUEST_TIMEOUT,
+    BEACON_PORT,
+    BEACON_DISCOVERY_TIMEOUT,
+    BEACON_SERVICE_NAME,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class ApiClient:
@@ -73,3 +85,88 @@ class ApiClient:
         if isinstance(data, dict) and data.get("status") not in {"success", "partial"}:
             raise RuntimeError(data.get("message", "Error"))
         return data
+
+
+class BeaconListener:
+    """
+    Escucha beacons UDP del servidor Angel Guardian para descubrir su IP
+    automáticamente en la red local.
+    """
+
+    @staticmethod
+    def discover_ip(timeout: int = BEACON_DISCOVERY_TIMEOUT) -> str | None:
+        """
+        Escucha un beacon UDP durante timeout segundos.
+        
+        Retorna:
+            La IP del servidor si encuentra un beacon válido, None si timeout/error
+        """
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        
+        try:
+            sock.bind(("0.0.0.0", BEACON_PORT))
+            logger.debug(f"Beacon listener bound to port {BEACON_PORT}")
+        except OSError as e:
+            logger.warning(f"Failed to bind beacon socket: {e}")
+            sock.close()
+            return None
+
+        sock.setblocking(False)
+        start_time = time.monotonic()
+        
+        try:
+            while True:
+                # Calcular tiempo restante
+                elapsed = time.monotonic() - start_time
+                remaining = timeout - elapsed
+                
+                if remaining <= 0:
+                    logger.debug(f"Beacon discovery timeout ({timeout}s)")
+                    return None
+
+                # Usar select para esperar con timeout
+                ready = select.select([sock], [], [], remaining)
+                if not ready[0]:
+                    continue
+
+                try:
+                    data, addr = sock.recvfrom(1024)
+                    logger.debug(f"Received beacon from {addr}")
+                    
+                    # Parsear JSON
+                    try:
+                        payload = json.loads(data.decode("utf-8"))
+                    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                        logger.debug(f"Invalid beacon JSON: {e}")
+                        continue
+
+                    # Validar estructura
+                    if payload.get("service") != BEACON_SERVICE_NAME:
+                        logger.debug(f"Beacon service mismatch: {payload.get('service')}")
+                        continue
+
+                    ip = payload.get("ip")
+                    if not ip:
+                        logger.debug("Beacon missing IP field")
+                        continue
+
+                    # Validar que sea IPv4 válida
+                    try:
+                        socket.inet_aton(ip)  # Valida IPv4
+                    except (socket.error, TypeError):
+                        logger.debug(f"Invalid IP in beacon: {ip}")
+                        continue
+
+                    logger.info(f"Beacon discovered: {ip}:{payload.get('port', 8000)}")
+                    return ip
+
+                except socket.error as e:
+                    logger.debug(f"Socket error: {e}")
+                    continue
+
+        except Exception as e:
+            logger.warning(f"Unexpected error in beacon discovery: {e}")
+            return None
+        finally:
+            sock.close()
