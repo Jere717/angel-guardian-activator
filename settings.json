@@ -1,9 +1,15 @@
 {
-  "base_url": "http://192.168.1.100:8000",
+  "base_url": "http://127.0.0.1:8000",
   "auth_token": "b39c097ad66041d7b3bbccb7b90dde5795ee1c1ffd77cd6a6c100b7569511a1f",
-  "auto_refresh": false,
-  "refresh_seconds": 13,
+  "auto_refresh": true,
+  "refresh_seconds": 4,
   "window_geometry": "1920x1003+0+77",
-  "discovered_ip": "",
-  "last_known_ip": "192.168.1.100"
+  "discovered_ip": "192.168.1.100",
+  "last_known_ip": "127.0.0.1",
+  "personal_maestros_url": "http://10.0.20.240:8000",
+  "estudiantes_url": "http://10.0.10.100:8000",
+  "familias_url": "http://10.0.10.100:8000",
+  "selected_server_profile": "familias",
+  "use_localhost_for_api": true,
+  "server_qr_url": "http://192.168.1.100:8000"
 }

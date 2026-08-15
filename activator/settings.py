@@ -16,6 +16,12 @@ class AppSettings:
     window_geometry: str
     discovered_ip: str = ""  # IP descubierta via beacon (diagnostics)
     last_known_ip: str = ""  # Última IP que funcionó (para reconexión después de reinicio servidor)
+    personal_maestros_url: str = ""
+    estudiantes_url: str = ""
+    familias_url: str = ""
+    selected_server_profile: str = "personal_maestros"
+    use_localhost_for_api: bool = False
+    server_qr_url: str = ""
 
 
 def load_settings() -> AppSettings:
@@ -34,6 +40,12 @@ def load_settings() -> AppSettings:
         window_geometry=data.get("window_geometry", ""),
         discovered_ip=data.get("discovered_ip", ""),
         last_known_ip=data.get("last_known_ip", ""),
+        personal_maestros_url=data.get("personal_maestros_url", ""),
+        estudiantes_url=data.get("estudiantes_url", ""),
+        familias_url=data.get("familias_url", ""),
+        selected_server_profile=data.get("selected_server_profile", "personal_maestros"),
+        use_localhost_for_api=bool(data.get("use_localhost_for_api", False)),
+        server_qr_url=data.get("server_qr_url", ""),
     )
 
 

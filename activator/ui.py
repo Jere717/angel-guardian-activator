@@ -12,6 +12,8 @@ from PIL import ImageTk
 from activator.api import ApiClient, BeaconListener
 from activator.constants import (
     APP_TITLE,
+    DEFAULT_BASE_URL,
+    DEFAULT_LOCALHOST_URL,
     DEFAULT_REFRESH_SECONDS,
     BEACON_DISCOVERY_TIMEOUT,
     BEACON_FALLBACK_IP,
@@ -19,6 +21,7 @@ from activator.constants import (
 )
 from activator.qr import build_activation_qr_data, build_qr_photo, build_server_qr_data
 from activator.settings import AppSettings, load_settings, save_settings
+from activator.utils import get_local_ip
 from activator.theme import apply_theme
 
 logger = logging.getLogger(__name__)
@@ -222,9 +225,30 @@ class ActivationProgramApp:
         if self._settings.window_geometry:
             self.root.geometry(self._settings.window_geometry)
 
-        self.api = ApiClient(self._settings.base_url, self._settings.auth_token)
+        self.server_profile_names = {
+            "personal_maestros": "Personal/Maestros",
+            "estudiantes": "Estudiantes",
+            "familias": "Familias",
+        }
+        self.server_profile_label_to_key = {label: key for key, label in self.server_profile_names.items()}
+        self.server_profile_var = tk.StringVar(
+            value=self.server_profile_names.get(self._settings.selected_server_profile, "Personal/Maestros")
+        )
+        self.personal_maestros_url_var = tk.StringVar(value=self._settings.personal_maestros_url)
+        self.estudiantes_url_var = tk.StringVar(value=self._settings.estudiantes_url)
+        self.familias_url_var = tk.StringVar(value=self._settings.familias_url)
 
-        self.base_url_var = tk.StringVar(value=self._settings.base_url)
+        starting_url = self._profile_url(self.server_profile_label_to_key.get(self.server_profile_var.get(), "personal_maestros"))
+        if not starting_url:
+            starting_url = self._settings.base_url
+        if self._settings.use_localhost_for_api:
+            starting_url = DEFAULT_LOCALHOST_URL
+        self.api = ApiClient(starting_url, self._settings.auth_token)
+        self.base_url_var = tk.StringVar(value=starting_url)
+        self.use_localhost_var = tk.BooleanVar(value=self._settings.use_localhost_for_api)
+        profile_url = self._profile_url(self.server_profile_label_to_key.get(self.server_profile_var.get(), "personal_maestros"))
+        qr_url = self._settings.server_qr_url or profile_url or self._settings.base_url
+        self.server_qr_url_var = tk.StringVar(value=qr_url)
         self.dni_var = tk.StringVar()
         self.first_name_var = tk.StringVar()
         self.last_name_var = tk.StringVar()
@@ -239,7 +263,7 @@ class ActivationProgramApp:
         self.code_var = tk.StringVar(value="-")
         self.expires_var = tk.StringVar(value="-")
         self.qr_data_var = tk.StringVar(value="-")
-        self.server_qr_data_var = tk.StringVar(value=build_server_qr_data(self._settings.base_url))
+        self.server_qr_data_var = tk.StringVar(value=build_server_qr_data(starting_url))
         self.status_var = tk.StringVar(value="Listo")
         self.connection_var = tk.StringVar(value="Desconectado")
         self.discovered_ip_var = tk.StringVar(value=self._settings.discovered_ip or "-")
@@ -478,7 +502,9 @@ class ActivationProgramApp:
         self._build_details_panel(body)
 
     def _build_config_view(self, parent: ttk.Frame) -> None:
-        conn = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        # Use a scrollable body so the config panel shows a scrollbar when content overflows
+        body = self._build_scrollable_panel(parent)
+        conn = ttk.Frame(body, padding=14, style="Panel.TFrame")
         conn.pack(fill="x")
         ttk.Label(conn, text="Servidor API", style="Section.TLabel").grid(row=0, column=0, sticky="w")
         ttk.Label(conn, textvariable=self.connection_var, style="Muted.TLabel").grid(row=0, column=1, sticky="w", padx=(8, 0))
@@ -493,13 +519,64 @@ class ActivationProgramApp:
         ttk.Checkbutton(conn, text="Auto refrescar", variable=self.auto_refresh_var, command=self._toggle_auto_refresh).grid(
             row=1, column=3, sticky="w", padx=(16, 0), pady=(8, 0)
         )
+        ttk.Checkbutton(
+            conn,
+            text="Usar mismo equipo (localhost)",
+            variable=self.use_localhost_var,
+            command=self._on_use_localhost_toggled,
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        profile_card = ttk.Frame(body, padding=14, style="Panel.TFrame")
+        profile_card.pack(fill="x", pady=(12, 0))
+        ttk.Label(profile_card, text="Perfiles de servidor", style="Section.TLabel").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(
+            profile_card,
+            text="Selecciona un perfil y guarda sus URLs para cambiar de red sin editar la URL principal manualmente.",
+            style="Muted.TLabel",
+            wraplength=760,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        ttk.Label(profile_card, text="Perfil").grid(row=2, column=0, sticky="w")
+        ttk.Combobox(
+            profile_card,
+            textvariable=self.server_profile_var,
+            values=list(self.server_profile_names.values()),
+            state="readonly",
+            width=24,
+        ).grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(0, 8))
+        ttk.Label(profile_card, text="URL activa:", style="Muted.TLabel").grid(row=2, column=2, sticky="w", padx=(16, 0))
+        ttk.Label(profile_card, textvariable=self.base_url_var, background=self.colors["card"]).grid(
+            row=3, column=0, columnspan=3, sticky="w", pady=(0, 12)
+        )
+
+        ttk.Label(profile_card, text="Personal/Maestros").grid(row=4, column=0, sticky="w")
+        self.personal_maestros_entry = ttk.Entry(profile_card, textvariable=self.personal_maestros_url_var, width=42)
+        self.personal_maestros_entry.grid(row=4, column=1, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(profile_card, text="Estudiantes").grid(row=5, column=0, sticky="w", pady=(8, 0))
+        self.estudiantes_entry = ttk.Entry(profile_card, textvariable=self.estudiantes_url_var, width=42)
+        self.estudiantes_entry.grid(row=5, column=1, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(profile_card, text="Familias").grid(row=6, column=0, sticky="w", pady=(8, 0))
+        self.familias_entry = ttk.Entry(profile_card, textvariable=self.familias_url_var, width=42)
+        self.familias_entry.grid(row=6, column=1, columnspan=2, sticky="w", pady=(4, 0))
+
+        ttk.Label(profile_card, text="URL para QR móvil").grid(row=7, column=0, sticky="w", pady=(16, 0))
+        self.server_qr_url_entry = ttk.Entry(profile_card, textvariable=self.server_qr_url_var, width=42)
+        self.server_qr_url_entry.grid(row=7, column=1, sticky="w", pady=(16, 0))
+        ttk.Button(profile_card, text="Detectar IP de PC", style="Ghost.TButton", command=self._fill_local_ip_for_qr).grid(
+            row=7, column=2, sticky="w", padx=(8, 0), pady=(16, 0)
+        )
+
+        self._setup_entry_placeholder(self.personal_maestros_entry, "Ej. http://192.168.1.100:8000")
+        self._setup_entry_placeholder(self.estudiantes_entry, "Ej. http://192.168.1.101:8000")
+        self._setup_entry_placeholder(self.familias_entry, "Ej. http://192.168.1.102:8000")
+        self._setup_entry_placeholder(self.server_qr_url_entry, "Ej. http://10.0.20.240:8000")
         ttk.Label(conn, text="cada", style="Muted.TLabel").grid(row=1, column=4, sticky="w", padx=(6, 0), pady=(8, 0))
         ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
         ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
 
-        ttk.Frame(parent, height=1, style="App.TFrame").pack(fill="x", pady=12)
+        ttk.Frame(body, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
-        server_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        server_card = ttk.Frame(body, padding=14, style="Panel.TFrame")
         server_card.pack(fill="x")
         ttk.Label(server_card, text="QR del Servidor", style="Section.TLabel").pack(anchor="w")
         ttk.Label(
@@ -794,6 +871,11 @@ class ActivationProgramApp:
         self.filter_var.trace_add("write", lambda *_: self._render_user_list())
         self.role_var.trace_add("write", lambda *_: self._toggle_grade_field())
         self.base_url_var.trace_add("write", lambda *_: self._schedule_server_qr_refresh())
+        self.server_qr_url_var.trace_add("write", lambda *_: self._schedule_server_qr_refresh())
+        self.server_profile_var.trace_add("write", lambda *_: self._on_server_profile_selected())
+        self.personal_maestros_url_var.trace_add("write", lambda *_: self._on_profile_url_change("personal_maestros"))
+        self.estudiantes_url_var.trace_add("write", lambda *_: self._on_profile_url_change("estudiantes"))
+        self.familias_url_var.trace_add("write", lambda *_: self._on_profile_url_change("familias"))
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _toggle_grade_field(self) -> None:
@@ -809,6 +891,121 @@ class ActivationProgramApp:
             self.grade_entry.grid_remove()
             self.grade_hint.grid_remove()
             self.grade_var.set("")
+
+    def _profile_key_from_label(self, label: str) -> str:
+        return self.server_profile_label_to_key.get(label, "personal_maestros")
+
+    def _profile_url(self, profile_key: str) -> str:
+        if profile_key == "personal_maestros":
+            url = self.personal_maestros_url_var.get().strip()
+            if url == "Ej. http://192.168.1.100:8000":
+                return ""
+            return url
+        if profile_key == "estudiantes":
+            url = self.estudiantes_url_var.get().strip()
+            if url == "Ej. http://192.168.1.101:8000":
+                return ""
+            return url
+        if profile_key == "familias":
+            url = self.familias_url_var.get().strip()
+            if url == "Ej. http://192.168.1.102:8000":
+                return ""
+            return url
+        return ""
+
+    def _setup_entry_placeholder(self, entry: ttk.Entry, placeholder: str) -> None:
+        entry.placeholder_text = placeholder
+        entry.placeholder_active = False
+
+        def activate_placeholder() -> None:
+            if not entry.get().strip():
+                entry.delete(0, tk.END)
+                entry.insert(0, placeholder)
+                try:
+                    entry.configure(foreground="#888888")
+                except Exception:
+                    pass
+                entry.placeholder_active = True
+
+        def clear_placeholder() -> None:
+            if entry.placeholder_active:
+                entry.delete(0, tk.END)
+                try:
+                    entry.configure(foreground=self.colors["text"])
+                except Exception:
+                    pass
+                entry.placeholder_active = False
+
+        def on_focus_in(_event: tk.Event) -> None:
+            clear_placeholder()
+
+        def on_focus_out(_event: tk.Event) -> None:
+            activate_placeholder()
+
+        entry.bind("<FocusIn>", on_focus_in)
+        entry.bind("<FocusOut>", on_focus_out)
+        activate_placeholder()
+
+    def _on_server_profile_selected(self) -> None:
+        profile_key = self._profile_key_from_label(self.server_profile_var.get())
+        self._settings.selected_server_profile = profile_key
+        url = self._profile_url(profile_key)
+        if url:
+            if self.use_localhost_var.get():
+                self.base_url_var.set(DEFAULT_LOCALHOST_URL)
+                self.api.set_base_url(DEFAULT_LOCALHOST_URL)
+            else:
+                self.base_url_var.set(url)
+                self.api.set_base_url(url)
+            if not self.use_localhost_var.get():
+                current_qr_url = self.server_qr_url_var.get().strip()
+                if not current_qr_url or current_qr_url == self._settings.base_url:
+                    self.server_qr_url_var.set(url)
+            self._refresh_server_qr(force=True)
+
+    def _on_profile_url_change(self, profile_key: str) -> None:
+        if self._profile_key_from_label(self.server_profile_var.get()) != profile_key:
+            return
+        url = self._profile_url(profile_key)
+        if self.use_localhost_var.get():
+            self.base_url_var.set(DEFAULT_LOCALHOST_URL)
+            self.api.set_base_url(DEFAULT_LOCALHOST_URL)
+        else:
+            self.base_url_var.set(url)
+            self.api.set_base_url(url)
+        if not self.use_localhost_var.get():
+            current_qr_url = self.server_qr_url_var.get().strip()
+            if not current_qr_url or current_qr_url == self._settings.base_url:
+                self.server_qr_url_var.set(url)
+        self._refresh_server_qr(force=True)
+
+    def _on_use_localhost_toggled(self) -> None:
+        if self.use_localhost_var.get():
+            self.base_url_var.set(DEFAULT_LOCALHOST_URL)
+            self.api.set_base_url(DEFAULT_LOCALHOST_URL)
+        else:
+            profile_url = self._profile_url(self._settings.selected_server_profile)
+            if profile_url:
+                self.base_url_var.set(profile_url)
+                self.api.set_base_url(profile_url)
+        self._refresh_server_qr(force=True)
+
+    def _qr_url(self) -> str:
+        qr_url = self.server_qr_url_var.get().strip()
+        if qr_url:
+            return qr_url
+        return self.base_url_var.get().strip()
+
+    def _fill_local_ip_for_qr(self) -> None:
+        local_ip = get_local_ip()
+        if not local_ip:
+            messagebox.showwarning(
+                "IP no encontrada",
+                "No se pudo detectar la IP local. Asegúrate de que la computadora esté conectada a la red y vuelve a intentarlo.",
+            )
+            return
+        self.server_qr_url_var.set(f"http://{local_ip}:8000")
+        self._refresh_server_qr(force=True)
 
     # -------------------- Settings --------------------
     def _save_settings(self) -> None:
@@ -827,6 +1024,14 @@ class ActivationProgramApp:
             window_geometry=self.root.winfo_geometry(),
             discovered_ip=self._settings.discovered_ip,
             last_known_ip=self._settings.last_known_ip,
+            personal_maestros_url=self.personal_maestros_url_var.get().strip(),
+            estudiantes_url=self.estudiantes_url_var.get().strip(),
+            familias_url=self.familias_url_var.get().strip(),
+            selected_server_profile=self.server_profile_label_to_key.get(
+                self.server_profile_var.get(), "personal_maestros"
+            ),
+            use_localhost_for_api=self.use_localhost_var.get(),
+            server_qr_url=self.server_qr_url_var.get().strip(),
         )
         save_settings(settings)
         self._settings = settings
@@ -1401,7 +1606,7 @@ class ActivationProgramApp:
 
     def _refresh_server_qr(self, force: bool = False) -> None:
         self._server_qr_refresh_job = None
-        qr_data = build_server_qr_data(self.base_url_var.get())
+        qr_data = build_server_qr_data(self._qr_url())
         self.server_qr_data_var.set(qr_data)
         if not hasattr(self, "server_qr_label"):
             return
@@ -1469,14 +1674,20 @@ class ActivationProgramApp:
 
     def _apply_discovered_server(self, ip: str) -> None:
         logger.info("Beacon discovered: %s", ip)
-        new_base_url = f"http://{ip}:8000"
-        self.base_url_var.set(new_base_url)
-        self.api.set_base_url(new_base_url)
-        self._settings.base_url = new_base_url
+        discovered_url = f"http://{ip}:8000"
+        if self.use_localhost_var.get():
+            self.base_url_var.set(DEFAULT_LOCALHOST_URL)
+            self.api.set_base_url(DEFAULT_LOCALHOST_URL)
+        else:
+            self.base_url_var.set(discovered_url)
+            self.api.set_base_url(discovered_url)
+            self._settings.base_url = discovered_url
+        self.server_qr_url_var.set(discovered_url)
+        self._settings.server_qr_url = discovered_url
         self._settings.discovered_ip = ip
         self.discovered_ip_var.set(ip)
         save_settings(self._settings)
-        logger.info("Server discovered at %s", new_base_url)
+        logger.info("Server discovered at %s", discovered_url)
         self._set_status(f"Servidor detectado: {ip}")
         if not self._initial_connection_completed:
             self._attempt_initial_connection()
@@ -1491,9 +1702,15 @@ class ActivationProgramApp:
         if last_ip:
             logger.warning("Beacon not found. Trying last known IP: %s", last_ip)
             fallback_url = f"http://{last_ip}:8000"
-            self.base_url_var.set(fallback_url)
-            self.api.set_base_url(fallback_url)
-            self._settings.base_url = fallback_url
+            if self.use_localhost_var.get():
+                self.base_url_var.set(DEFAULT_LOCALHOST_URL)
+                self.api.set_base_url(DEFAULT_LOCALHOST_URL)
+            else:
+                self.base_url_var.set(fallback_url)
+                self.api.set_base_url(fallback_url)
+                self._settings.base_url = fallback_url
+            self.server_qr_url_var.set(fallback_url)
+            self._settings.server_qr_url = fallback_url
             self._settings.discovered_ip = ""
             self.discovered_ip_var.set(f"{last_ip} (guardada)")
             save_settings(self._settings)
@@ -1505,9 +1722,15 @@ class ActivationProgramApp:
         # Si no hay última IP, usar fallback hardcodeado
         logger.warning("Beacon not found, no last known IP. Using fallback: %s", BEACON_FALLBACK_IP)
         fallback_url = f"http://{BEACON_FALLBACK_IP}:8000"
-        self.base_url_var.set(fallback_url)
-        self.api.set_base_url(fallback_url)
-        self._settings.base_url = fallback_url
+        if self.use_localhost_var.get():
+            self.base_url_var.set(DEFAULT_LOCALHOST_URL)
+            self.api.set_base_url(DEFAULT_LOCALHOST_URL)
+        else:
+            self.base_url_var.set(fallback_url)
+            self.api.set_base_url(fallback_url)
+            self._settings.base_url = fallback_url
+        self.server_qr_url_var.set(fallback_url)
+        self._settings.server_qr_url = fallback_url
         self._settings.discovered_ip = ""
         self.discovered_ip_var.set("-")
         save_settings(self._settings)
