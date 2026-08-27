@@ -3,8 +3,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import logging
 import threading
+import queue
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, ttk, scrolledtext
 from typing import Dict, List, Optional
 
 from PIL import ImageTk
@@ -214,6 +215,59 @@ def _parse_grade(value: str) -> Optional[int]:
     return grade
 
 
+class TkLogHandler(logging.Handler):
+    def __init__(self, text_widget: tk.Text) -> None:
+        super().__init__()
+        self.text_widget = text_widget
+        self._queue: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._closed = False
+        self._poll_ms = 100
+        self._schedule_drain()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = self.format(record)
+        if self._closed:
+            return
+        self._queue.put(msg)
+
+    def _append(self, msg: str) -> None:
+        try:
+            if not self.text_widget.winfo_exists():
+                return
+            self.text_widget.configure(state="normal")
+            self.text_widget.insert("end", msg + "\n")
+            self.text_widget.configure(state="disabled")
+            self.text_widget.see("end")
+        except tk.TclError:
+            return
+
+    def _schedule_drain(self) -> None:
+        if self._closed:
+            return
+        try:
+            self.text_widget.after(self._poll_ms, self._drain)
+        except (tk.TclError, RuntimeError):
+            self._closed = True
+
+    def _drain(self) -> None:
+        if self._closed:
+            return
+        try:
+            if not self.text_widget.winfo_exists():
+                self._closed = True
+                return
+        except tk.TclError:
+            self._closed = True
+            return
+        while True:
+            try:
+                msg = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            self._append(msg)
+        self._schedule_drain()
+
+
 class ActivationProgramApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -292,13 +346,16 @@ class ActivationProgramApp:
         self._server_qr_refresh_job: Optional[str] = None
         self._users: Dict[int, dict] = {}
         self._rows: Dict[int, str] = {}
+        self._last_selected_user_id: Optional[int] = None # NUEVO: Rastrear ultimo seleccionado
         self._auto_refresh_job: Optional[str] = None
+        self._discovery_in_progress = False # NUEVO: Evitar multiples hilos de beacon
         self._initial_connection_job_ids: List[str] = []
         self._initial_connection_completed = False
         self._initial_connection_in_progress = False
 
         self._build_styles()
         self._build_ui()
+        self._configure_logging()
         self._bind_events()
         self._toggle_grade_field()
 
@@ -350,11 +407,24 @@ class ActivationProgramApp:
         config_view = self._create_view("config", padding=18)
         self._build_config_view(config_view)
 
+        activity_view = self._create_view("activity", padding=18)
+        self._build_activity_view(activity_view)
+
         self._show_view("home")
 
         status = ttk.Frame(main, padding=(18, 8), style="App.TFrame")
         status.pack(fill="x")
-        ttk.Label(status, textvariable=self.status_var, style="Status.TLabel").pack(anchor="w")
+
+        # Barra de estado principal
+        self.status_label = ttk.Label(status, textvariable=self.status_var, style="Status.TLabel")
+        self.status_label.pack(side="left")
+
+    def _log(self, message: str, level: str = "INFO") -> None:
+        """Escribe un mensaje de log y actualiza la barra de estado."""
+        if level == "ERROR":
+            self.status_label.configure(foreground=self.colors["danger"])
+        else:
+            self.status_label.configure(foreground=self.colors["muted"])
 
     def _build_navbar(self, frame: ttk.Frame) -> None:
         nav_items = [
@@ -362,6 +432,7 @@ class ActivationProgramApp:
             ("users", "Usuarios"),
             ("details", "Detalle/QR"),
             ("config", "Configuracion"),
+            ("activity", "Actividad"),
         ]
         for idx, (key, label) in enumerate(nav_items):
             btn = ttk.Button(
@@ -420,9 +491,12 @@ class ActivationProgramApp:
             ("Usuarios", "Crear, buscar y gestionar usuarios.", "users"),
             ("Detalle/QR", "Ver detalles y generar codigos.", "details"),
             ("Configuracion", "Servidor, auto refresco y ajustes.", "config"),
+            ("Actividad", "Consulta el log reciente.", "activity"),
         ]
         for idx, (title, subtitle, key) in enumerate(card_defs):
-            self._build_home_card(cards, 0, idx, title, subtitle, key)
+            row = idx // 3
+            col = idx % 3
+            self._build_home_card(cards, row, col, title, subtitle, key)
 
     def _build_home_card(
         self,
@@ -1121,11 +1195,17 @@ class ActivationProgramApp:
     ) -> None:
         if disable_buttons:
             self._set_buttons_state("normal")
-        self._set_status(f"{label} - Error: {exc}")
+
+        error_msg = str(exc)
+        self._set_status(f"{label} - Error")
+        self._log(error_msg, level="ERROR") # Loguear siempre el error en la barra de estado
+
         if on_error:
             on_error(exc)
+
+        # SOLO mostrar ventana de error si no es un refresco automático
         if show_error:
-            messagebox.showerror("Error", str(exc))
+            messagebox.showerror("Error", error_msg)
 
     def _set_buttons_state(self, state: str) -> None:
         for btn in (self.refresh_btn, self.edit_btn, self.delete_btn, self.generate_btn, self.clear_btn):
@@ -1216,21 +1296,27 @@ class ActivationProgramApp:
 
         self._run_task("Actualizando usuario", task, on_success)
 
-    def _refresh_all(self) -> None:
+    def _refresh_all(self, silent: bool = False) -> None:
         def task():
             return self.api.get("/api/users")
 
         def on_success(response):
+            self.connection_var.set("Conectado")
             items = response.get("data", {}).get("items", [])
             self._users = {item["user_id"]: item for item in items}
             self._render_user_list()
 
-        self._run_task("Actualizando lista", task, on_success)
+        def on_error(_exc: Exception):
+            self.connection_var.set("Desconectado")
+            # Si se pierde la conexion, intentar redescubrir por beacon
+            self._discover_beacon()
+
+        self._run_task("Actualizando lista", task, on_success, on_error=on_error, show_error=not silent)
 
     def _generate_code(self) -> None:
-        user_id = self._selected_user_id()
+        user_id = self._selected_user_id() or self._last_selected_user_id
         if user_id is None:
-            messagebox.showinfo("Seleccionar", "Selecciona un usuario en la lista.")
+            messagebox.showinfo("Seleccionar", "Selecciona un usuario en la lista o panel de detalles.")
             return
 
         user = self._users.get(user_id, {})
@@ -1449,6 +1535,7 @@ class ActivationProgramApp:
         self._populate_selected(user_id)
 
     def _populate_selected(self, user_id: int) -> None:
+        self._last_selected_user_id = user_id # Actualizar rastro
         user = self._users.get(user_id, {})
         self.selected_id_var.set(str(user.get("user_id", "-")))
         self.selected_dni_var.set(user.get("dni", "-"))
@@ -1637,8 +1724,9 @@ class ActivationProgramApp:
         interval = max(5, seconds) * 1000
 
         def tick():
-            self._refresh_all()
-            self._auto_refresh_job = self.root.after(interval, tick)
+            if self.auto_refresh_var.get():
+                self._refresh_all(silent=True) # Refresco silencioso para no molestar
+                self._auto_refresh_job = self.root.after(interval, tick)
 
         self._auto_refresh_job = self.root.after(interval, tick)
 
@@ -1652,7 +1740,11 @@ class ActivationProgramApp:
         Intenta descubrir automáticamente la IP del servidor mediante UDP beacon.
         Se ejecuta en un thread separado para no bloquear la UI.
         """
+        if self._discovery_in_progress:
+            return
+
         def discover_in_thread():
+            self._discovery_in_progress = True
             try:
                 logger.info("Starting beacon discovery...")
                 self.root.after(0, lambda: self._set_status("Descubriendo servidor..."))
@@ -1660,13 +1752,19 @@ class ActivationProgramApp:
             except Exception as e:
                 logger.error(f"Error in beacon discovery: {e}")
                 self.root.after(0, self._apply_beacon_fallback)
+                self._discovery_in_progress = False
                 return
 
+            self._discovery_in_progress = False
             if ip:
                 self.root.after(0, lambda ip=ip: self._apply_discovered_server(ip))
                 return
 
             self.root.after(0, self._apply_beacon_fallback)
+
+        # Si ya estamos conectados, no necesitamos redescubrir IP a menos que se pida
+        if self.connection_var.get() == "Conectado" and self._initial_connection_completed:
+            return
 
         # Ejecutar en thread daemon para no bloquear
         thread = threading.Thread(target=discover_in_thread, daemon=True)
@@ -1717,6 +1815,10 @@ class ActivationProgramApp:
             self._set_status(f"Usando IP guardada: {last_ip}")
             if not self._initial_connection_completed:
                 self._attempt_initial_connection()
+
+            # REINTENTO PROGRAMADO: Si seguimos desconectados, volver a buscar beacon en 30s
+            if self.connection_var.get() == "Desconectado":
+                self.root.after(30000, self._discover_beacon)
             return
         
         # Si no hay última IP, usar fallback hardcodeado
@@ -1737,6 +1839,10 @@ class ActivationProgramApp:
         self._set_status(f"Usando IP respaldo: {BEACON_FALLBACK_IP}")
         if not self._initial_connection_completed:
             self._attempt_initial_connection()
+
+        # REINTENTO PROGRAMADO: Si seguimos desconectados, volver a buscar beacon en 30s
+        if self.connection_var.get() == "Desconectado":
+            self.root.after(30000, self._discover_beacon)
 
     def _save_successful_ip(self) -> None:
         """
@@ -1786,3 +1892,28 @@ class ActivationProgramApp:
             self._initial_connection_in_progress = False
 
         self._test_connection(silent=True, on_success=on_success, on_error=on_error)
+
+    def _build_activity_view(self, frame: ttk.Frame) -> None:
+        ttk.Label(frame, text="Actividad reciente", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(frame, text="Historial completo de eventos y errores del sistema.", style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
+
+        self.log_text = scrolledtext.ScrolledText(
+            frame,
+            height=15,
+            wrap="word",
+            font=self.fonts["mono"],
+            background=self.colors["log_bg"],
+            foreground=self.colors["log_fg"],
+            insertbackground=self.colors["log_fg"],
+            relief="flat",
+            borderwidth=0,
+            state="disabled",
+        )
+        self.log_text.pack(fill="both", expand=True)
+
+    def _configure_logging(self) -> None:
+        handler = TkLogHandler(self.log_text)
+        formatter = logging.Formatter("[%(levelname)s] %(message)s")
+        handler.setFormatter(formatter)
+        logging.getLogger().addHandler(handler)
+        logging.getLogger(__name__).info("Interfaz grafica lista.")

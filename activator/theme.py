@@ -86,6 +86,8 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
         "tooltip_bg": "#FFFFFF",
         "tooltip_fg": "#243444",
         "tooltip_border": "#D8E1EA",
+        "log_bg": "#1E1E1E",
+        "log_fg": "#D4D4D4",
     }
 
     style.theme_use("clam")
