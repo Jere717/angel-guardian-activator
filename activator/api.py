@@ -57,6 +57,10 @@ class ApiClient:
         resp = self.session.delete(self._api_url(path), timeout=REQUEST_TIMEOUT)
         return self._parse_response(resp)
 
+    def authorize_device_gatillador(self, device_id: int, authorized: bool) -> dict:
+        # Pasa el parámetro authorized como query param según el endpoint de FastAPI
+        return self.patch(f"/api/devices/{device_id}/gatillador?authorized={str(authorized).lower()}", {})
+
     def test_connection(self) -> None:
         resp = self.session.get(self._api_url("/docs"), timeout=REQUEST_TIMEOUT)
         if resp.status_code >= 400:

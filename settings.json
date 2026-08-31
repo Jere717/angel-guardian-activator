@@ -11,5 +11,5 @@
   "familias_url": "http://10.0.10.100:8000",
   "selected_server_profile": "estudiantes",
   "use_localhost_for_api": true,
-  "server_qr_url": "http://192.138.1.100:8000"
+  "server_qr_url": "http://192.165.1.100:8000"
 }

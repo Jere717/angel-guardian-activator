@@ -323,6 +323,7 @@ class ActivationProgramApp:
         self.discovered_ip_var = tk.StringVar(value=self._settings.discovered_ip or "-")
 
         self.selected_id_var = tk.StringVar(value="-")
+        self.selected_uid_var = tk.StringVar(value="-")
         self.selected_dni_var = tk.StringVar(value="-")
         self.selected_first_name_var = tk.StringVar(value="-")
         self.selected_last_name_var = tk.StringVar(value="-")
@@ -401,6 +402,9 @@ class ActivationProgramApp:
         users_view = self._create_view("users", padding=18)
         self._build_users_view(users_view)
 
+        gatilladores_view = self._create_view("gatilladores", padding=18)
+        self._build_gatilladores_view(gatilladores_view)
+
         details_view = self._create_view("details", padding=18)
         self._build_details_view(details_view)
 
@@ -430,6 +434,7 @@ class ActivationProgramApp:
         nav_items = [
             ("home", "Inicio"),
             ("users", "Usuarios"),
+            ("gatilladores", "Gatilladores"),
             ("details", "Detalle/QR"),
             ("config", "Configuracion"),
             ("activity", "Actividad"),
@@ -569,6 +574,65 @@ class ActivationProgramApp:
         list_card.pack(fill="both", expand=True, pady=(12, 0))
         self._build_user_list(list_card)
 
+    def _build_gatilladores_view(self, parent: ttk.Frame) -> None:
+        ttk.Label(parent, text="Gestión de Gatilladores", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(
+            parent,
+            text="Control de acceso para personal con privilegios de emisión de alertas.",
+            style="PageMuted.TLabel",
+        ).pack(anchor="w", pady=(0, 12))
+
+        # Panel de asignación rápida
+        assign_panel = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        assign_panel.pack(fill="x", pady=(0, 12))
+        ttk.Label(assign_panel, text="Asignar Nuevo Gatillador", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+
+        ttk.Label(assign_panel, text="1. Selecciona un usuario en la pestaña 'Usuarios'", style="Muted.TLabel").grid(row=1, column=0, sticky="w", pady=(8, 0))
+
+        self.gat_pass_var = tk.StringVar()
+        ttk.Label(assign_panel, text="2. Definir Contraseña").grid(row=1, column=1, sticky="w", padx=(24, 0), pady=(8, 0))
+        ttk.Entry(assign_panel, textvariable=self.gat_pass_var, show="*", width=20).grid(row=2, column=1, sticky="w", padx=(24, 0))
+
+        ttk.Button(
+            assign_panel,
+            text="Convertir en Gatillador",
+            style="Accent.TButton",
+            command=self._promote_to_gatillador
+        ).grid(row=2, column=2, sticky="w", padx=(16, 0))
+
+        # Lista de Gatilladores
+        list_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        list_card.pack(fill="both", expand=True)
+
+        columns = ("id", "name", "role", "is_gatillador", "device_authorized", "last_seen")
+        self.gat_tree = ttk.Treeview(list_card, columns=columns, show="headings", selectmode="browse")
+        self.gat_tree.heading("id", text="ID")
+        self.gat_tree.heading("name", text="Nombre")
+        self.gat_tree.heading("role", text="Cargo")
+        self.gat_tree.heading("is_gatillador", text="Privilegios")
+        self.gat_tree.heading("device_authorized", text="Dispositivo Autorizado")
+        self.gat_tree.heading("last_seen", text="Última Actividad")
+
+        self.gat_tree.column("id", width=50, anchor="center")
+        self.gat_tree.column("name", width=200)
+        self.gat_tree.column("role", width=150)
+        self.gat_tree.column("is_gatillador", width=100, anchor="center")
+        self.gat_tree.column("device_authorized", width=150, anchor="center")
+
+        self.gat_tree.pack(side="left", fill="both", expand=True)
+
+        sb = ttk.Scrollbar(list_card, orient="vertical", command=self.gat_tree.yview)
+        self.gat_tree.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+
+        # Botones de acción
+        actions = ttk.Frame(parent, style="App.TFrame")
+        actions.pack(fill="x", pady=(12, 0))
+
+        ttk.Button(actions, text="Autorizar Dispositivo", style="Accent.TButton", command=self._authorize_device).pack(side="left")
+        ttk.Button(actions, text="Revocar Autorización", style="Ghost.TButton", command=lambda: self._authorize_device(False)).pack(side="left", padx=(8, 0))
+        ttk.Button(actions, text="Quitar Privilegios", style="Ghost.TButton", command=self._demote_gatillador).pack(side="right")
+
     def _build_details_view(self, parent: ttk.Frame) -> None:
         container = ttk.Frame(parent, style="App.TFrame")
         container.pack(fill="both", expand=True)
@@ -692,7 +756,7 @@ class ActivationProgramApp:
         ttk.Combobox(
             search_frame,
             textvariable=self.search_field_var,
-            values=["Todos", "DNI", "Nombre", "Apellido", "Rol", "ID", "Dispositivos", "Año"],
+            values=["Todos", "UID", "DNI", "Nombre", "Apellido", "Rol", "ID", "Dispositivos", "Año"],
             state="readonly",
             width=12,
         ).pack(side="left")
@@ -710,7 +774,7 @@ class ActivationProgramApp:
 
         columns = (
             "user_id",
-            "dni",
+            "uid",
             "first_name",
             "last_name",
             "role",
@@ -721,7 +785,7 @@ class ActivationProgramApp:
         )
         self.tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="browse")
         self.tree.heading("user_id", text="ID")
-        self.tree.heading("dni", text="DNI")
+        self.tree.heading("uid", text="UID")
         self.tree.heading("first_name", text="Nombre")
         self.tree.heading("last_name", text="Apellido")
         self.tree.heading("role", text="Rol")
@@ -731,7 +795,7 @@ class ActivationProgramApp:
         self.tree.heading("activated_at", text="Fecha activacion")
 
         self.tree.column("user_id", width=60, anchor="center")
-        self.tree.column("dni", width=90, anchor="center")
+        self.tree.column("uid", width=220, anchor="w")
         self.tree.column("first_name", width=140)
         self.tree.column("last_name", width=140)
         self.tree.column("role", width=80, anchor="center")
@@ -760,6 +824,73 @@ class ActivationProgramApp:
 
         parent.rowconfigure(3, weight=1)
         parent.columnconfigure(0, weight=1)
+
+    def _on_mousewheel(self, event):
+        # Existing mousewheel logic...
+        pass
+
+    def _promote_to_gatillador(self) -> None:
+        user_id = self._selected_user_id()
+        password = self.gat_pass_var.get().strip()
+        if not user_id:
+            messagebox.showwarning("Selección", "Seleccione un usuario en la pestaña 'Usuarios' primero.")
+            return
+        if not password:
+            messagebox.showwarning("Contraseña", "Debe definir una contraseña para el gatillador.")
+            return
+
+        def task():
+            return self.api.patch(f"/api/users/{user_id}", {"is_gatillador": True, "password": password})
+
+        def success(_):
+            self.gat_pass_var.set("")
+            self._refresh_all()
+            messagebox.showinfo("Éxito", "Usuario promovido a Gatillador correctamente.")
+
+        self._run_task("Promoviendo gatillador", task, success)
+
+    def _demote_gatillador(self) -> None:
+        selection = self.gat_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección", "Seleccione un gatillador de la lista.")
+            return
+
+        user_id = int(self.gat_tree.item(selection[0], "values")[0])
+        if not messagebox.askyesno("Confirmar", "¿Está seguro de quitar los privilegios de Gatillador a este usuario?"):
+            return
+
+        def task():
+            return self.api.patch(f"/api/users/{user_id}", {"is_gatillador": False})
+
+        def success(_):
+            self._refresh_all()
+            messagebox.showinfo("Éxito", "Privilegios revocados.")
+
+        self._run_task("Revocando privilegios", task, success)
+
+    def _authorize_device(self, authorized: bool = True) -> None:
+        selection = self.gat_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección", "Seleccione un gatillador de la lista.")
+            return
+
+        user_id = int(self.gat_tree.item(selection[0], "values")[0])
+        user = self._users.get(user_id)
+        device_id = user.get("device_id")
+
+        if not device_id:
+            messagebox.showwarning("Sin Dispositivo", "Este usuario no tiene ningún dispositivo vinculado aún. Debe activar la app normalmente primero.")
+            return
+
+        def task():
+            return self.api.authorize_device_gatillador(device_id, authorized)
+
+        def success(_):
+            self._refresh_all()
+            msg = "Dispositivo autorizado para disparar alertas." if authorized else "Autorización de disparo revocada."
+            messagebox.showinfo("Éxito", msg)
+
+        self._run_task("Actualizando autorización", task, success)
 
     def _build_scrollable_panel(self, parent: ttk.Frame) -> ttk.Frame:
         canvas = tk.Canvas(parent, bg=self.colors["bg"], highlightthickness=0, borderwidth=0)
@@ -814,20 +945,21 @@ class ActivationProgramApp:
         card.pack(fill="x")
 
         self._detail_line(card, "ID", self.selected_id_var, 0)
-        self._detail_line(card, "DNI", self.selected_dni_var, 1)
-        self._detail_line(card, "Nombre", self.selected_first_name_var, 2)
-        self._detail_line(card, "Apellido", self.selected_last_name_var, 3)
-        self._detail_line(card, "Rol", self.selected_role_var, 4)
-        self._detail_line(card, "Grado inicial", self.selected_grade_var, 5)
-        self._detail_line(card, "Cuenta activa", self.selected_account_var, 6, FIELD_DESCRIPTIONS.get("Cuenta activa"))
-        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 7, FIELD_DESCRIPTIONS.get("Dispositivo activado"))
-        self._detail_line(card, "FCM activo", self.selected_fcm_var, 8, FIELD_DESCRIPTIONS.get("FCM activo"))
-        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 9, FIELD_DESCRIPTIONS.get("FCM actualizado"))
-        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 10, FIELD_DESCRIPTIONS.get("FCM antiguedad"))
-        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 11, FIELD_DESCRIPTIONS.get("FCM error"))
-        self._detail_line(card, "Device ID", self.selected_device_var, 12, FIELD_DESCRIPTIONS.get("Device ID"))
-        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 13, FIELD_DESCRIPTIONS.get("Dispositivos registrados"))
-        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 14)
+        self._detail_line(card, "UID", self.selected_uid_var, 1)
+        self._detail_line(card, "DNI", self.selected_dni_var, 2)
+        self._detail_line(card, "Nombre", self.selected_first_name_var, 3)
+        self._detail_line(card, "Apellido", self.selected_last_name_var, 4)
+        self._detail_line(card, "Rol", self.selected_role_var, 5)
+        self._detail_line(card, "Grado inicial", self.selected_grade_var, 6)
+        self._detail_line(card, "Cuenta activa", self.selected_account_var, 7, FIELD_DESCRIPTIONS.get("Cuenta activa"))
+        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 8, FIELD_DESCRIPTIONS.get("Dispositivo activado"))
+        self._detail_line(card, "FCM activo", self.selected_fcm_var, 9, FIELD_DESCRIPTIONS.get("FCM activo"))
+        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 10, FIELD_DESCRIPTIONS.get("FCM actualizado"))
+        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 11, FIELD_DESCRIPTIONS.get("FCM antiguedad"))
+        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 12, FIELD_DESCRIPTIONS.get("FCM error"))
+        self._detail_line(card, "Device ID", self.selected_device_var, 13, FIELD_DESCRIPTIONS.get("Device ID"))
+        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 14, FIELD_DESCRIPTIONS.get("Dispositivos registrados"))
+        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 15)
 
         button_row = ttk.Frame(parent, style="App.TFrame")
         button_row.pack(fill="x", pady=(8, 0))
@@ -1338,8 +1470,8 @@ class ActivationProgramApp:
             if not code:
                 raise RuntimeError("Respuesta sin codigo")
 
-            dni = str(user.get("dni") or "").strip()
-            qr_data = build_activation_qr_data(dni, code)
+            uid = str(user.get("uid") or "").strip()
+            qr_data = build_activation_qr_data(uid, code)
 
             self.code_var.set(code)
             self._set_qr_expiration(expires)
@@ -1511,6 +1643,7 @@ class ActivationProgramApp:
         if self.tree.selection():
             self.tree.selection_remove(self.tree.selection())
         self.selected_id_var.set("-")
+        self.selected_uid_var.set("-")
         self.selected_dni_var.set("-")
         self.selected_first_name_var.set("-")
         self.selected_last_name_var.set("-")
@@ -1538,6 +1671,7 @@ class ActivationProgramApp:
         self._last_selected_user_id = user_id # Actualizar rastro
         user = self._users.get(user_id, {})
         self.selected_id_var.set(str(user.get("user_id", "-")))
+        self.selected_uid_var.set(user.get("uid", "-"))
         self.selected_dni_var.set(user.get("dni", "-"))
         self.selected_first_name_var.set(user.get("first_name", "-"))
         self.selected_last_name_var.set(user.get("last_name", "-"))
@@ -1611,13 +1745,17 @@ class ActivationProgramApp:
         filter_mode = self.filter_var.get()
 
         self.tree.delete(*self.tree.get_children())
+        self.gat_tree.delete(*self.gat_tree.get_children()) # NUEVO
         self._rows.clear()
 
         users: List[dict] = list(self._users.values())
         for user in users:
+            # Lógica de filtrado de búsqueda (existente)
             if search:
                 if search_field == "DNI":
                     haystack = f"{user.get('dni','')}"
+                elif search_field == "UID":
+                    haystack = f"{user.get('uid','')}"
                 elif search_field == "Nombre":
                     haystack = f"{user.get('first_name','')} {user.get('last_name','')}"
                 elif search_field == "Apellido":
@@ -1632,7 +1770,7 @@ class ActivationProgramApp:
                     haystack = f"{user.get('initial_grade') or ''}"
                 else:
                     haystack = (
-                        f"{user.get('user_id')} {user.get('dni','')} {user.get('first_name','')} "
+                        f"{user.get('user_id')} {user.get('uid','')} {user.get('dni','')} {user.get('first_name','')} "
                         f"{user.get('last_name','')} {user.get('role','')} "
                         f"{str(user.get('device_count')) if user.get('device_count') is not None else ''} "
                         f"{user.get('initial_grade') or ''}"
@@ -1640,27 +1778,41 @@ class ActivationProgramApp:
                 haystack = haystack.lower()
                 if search not in haystack:
                     continue
+
+            # --- ÁRBOL 1: TODOS LOS USUARIOS ---
             activated = bool(user.get("activated"))
             if filter_mode == "Activados" and not activated:
-                continue
-            if filter_mode == "Pendientes" and activated:
-                continue
+                pass # Continue checking for gat tree
+            elif filter_mode == "Pendientes" and activated:
+                pass # Continue checking for gat tree
+            else:
+                grade_value = user.get("initial_grade")
+                row_values = (
+                    user.get("user_id", "-"),
+                    user.get("uid", "-"),
+                    user.get("first_name", "-"),
+                    user.get("last_name", "-"),
+                    user.get("role", "-"),
+                    str(grade_value) if grade_value is not None else "-",
+                    "Si" if activated else "No",
+                    str(user.get("device_count")) if user.get("device_count") is not None else "-",
+                    user.get("activated_at") or "-",
+                )
+                tag = "ok" if activated else "pending"
+                row_id = self.tree.insert("", "end", values=row_values, tags=(tag,))
+                self._rows[user.get("user_id")] = row_id
 
-            grade_value = user.get("initial_grade")
-            row_values = (
-                user.get("user_id", "-"),
-                user.get("dni", "-"),
-                user.get("first_name", "-"),
-                user.get("last_name", "-"),
-                user.get("role", "-"),
-                str(grade_value) if grade_value is not None else "-",
-                "Si" if activated else "No",
-                str(user.get("device_count")) if user.get("device_count") is not None else "-",
-                user.get("activated_at") or "-",
-            )
-            tag = "ok" if activated else "pending"
-            row_id = self.tree.insert("", "end", values=row_values, tags=(tag,))
-            self._rows[user.get("user_id")] = row_id
+            # --- ÁRBOL 2: GATILLADORES ---
+            if user.get("is_gatillador"):
+                gat_values = (
+                    user.get("user_id"),
+                    user.get("name"),
+                    user.get("role"),
+                    "ACTIVO",
+                    "AUTORIZADO" if user.get("is_authorized_gatillador") else "BLOQUEADO",
+                    user.get("activated_at") or "Nunca"
+                )
+                self.gat_tree.insert("", "end", values=gat_values)
 
     def _render_qr(self, qr_data: str) -> None:
         try:

@@ -19,14 +19,17 @@ def build_server_qr_data(base_url: str, *, fallback_ip: str = BEACON_FALLBACK_IP
     return f"AGSERVER:{fallback_ip}:{fallback_port}"
 
 
-def build_activation_qr_data(dni: str, code: str) -> str:
-    clean_dni = str(dni or "").strip()
+def build_activation_qr_data(uid: str, code: str) -> str:
+    clean_uid = str(uid or "").strip()
     clean_code = str(code or "").strip()
-    if not clean_dni:
-        raise ValueError("DNI vacio para QR de activacion.")
+
+    if not clean_uid:
+        raise ValueError("UID vacio para QR de activacion.")
     if not clean_code:
         raise ValueError("Codigo vacio para QR de activacion.")
-    return f"angelguardian://activate?dni={clean_dni}&code={clean_code}"
+
+    query = f"uid={clean_uid}&code={clean_code}"
+    return f"angelguardian://activate?{query}"
 
 
 def build_qr_photo(qr_data: str, *, size: int = QR_SIZE) -> ImageTk.PhotoImage:
