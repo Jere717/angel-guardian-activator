@@ -55,39 +55,39 @@ def _configure_panel_style(style: ttk.Style, name: str, background: str, border:
 
 def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
     fonts = _build_fonts(root)
+    # --- PALETA "TACTICAL ORANGE" v8.2 (Identidad Activador) ---
     colors = {
-        "bg": "#F3F5F8",
-        "card": "#FFFFFF",
-        "card_alt": "#FAF7F4",
-        "accent": "#C46A45",
-        "accent_dark": "#A55231",
-        "accent_soft": "#F3E1D6",
-        "accent_tint": "#FBF2EC",
-        "text": "#17212B",
-        "muted": "#667085",
-        "success": "#2F855A",
-        "warning": "#B7791F",
-        "danger": "#C53030",
-        "header": "#9D553B",
-        "header_start": "#6D3525",
-        "header_end": "#B96A47",
-        "header_orb_1": "#C7825E",
-        "header_orb_2": "#E6C0A8",
-        "header_subtext": "#F5E4D8",
-        "border": "#D9E2EC",
-        "nav_bg": "#EDF2F7",
-        "nav_active": "#C46A45",
-        "nav_active_fg": "#FFFFFF",
-        "nav_inactive": "#FFFFFF",
-        "nav_inactive_fg": "#7A4634",
-        "input_bg": "#FBFCFE",
-        "ok_soft": "#ECFDF3",
-        "pending_soft": "#FFF7E5",
-        "tooltip_bg": "#FFFFFF",
-        "tooltip_fg": "#243444",
-        "tooltip_border": "#D8E1EA",
-        "log_bg": "#1E1E1E",
-        "log_fg": "#D4D4D4",
+        "bg": "#F8FAFC",          # Fondo Slate muy claro
+        "card": "#FFFFFF",        # Tarjetas Blanco Puro
+        "card_alt": "#F1F5F9",    # Gris suave para secciones
+        "accent": "#F97316",      # NARANJA Táctico (Botones)
+        "accent_dark": "#EA580C", # Naranja Profundo
+        "accent_soft": "#FFF7ED", # Naranja pastel para hover
+        "accent_tint": "#FFEDD5", # Tinte naranja suave
+        "text": "#1E293B",        # Slate Oscuro
+        "muted": "#64748B",       # Gris medio
+        "success": "#16A34A",     # Verde éxito
+        "warning": "#D97706",     # Ámbar
+        "danger": "#DC2626",      # Rojo
+        "header_start": "#F97316",# Degradado Naranja
+        "header_end": "#EA580C",
+        "header_orb_1": "#FB923C",
+        "header_orb_2": "#FFEDD5",
+        "header_subtext": "#FFEDD5",
+        "border": "#E2E8F0",
+        "nav_bg": "#F1F5F9",      # Barra Lateral
+        "nav_active": "#FFFFFF",  # Fondo botón activo
+        "nav_active_fg": "#F97316",# Texto naranja activo
+        "nav_inactive": "transparent",
+        "nav_inactive_fg": "#64748B",
+        "input_bg": "#FFFFFF",
+        "ok_soft": "#DCFCE7",
+        "pending_soft": "#FEF3C7",
+        "tooltip_bg": "#1E293B",
+        "tooltip_fg": "#FFFFFF",
+        "tooltip_border": "#F97316",
+        "log_bg": "#FFFFFF",
+        "log_fg": "#1E293B",
     }
 
     style.theme_use("clam")
@@ -101,15 +101,15 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
 
     style.configure(
         "Nav.TButton",
-        background=colors["nav_inactive"],
+        background=colors["nav_bg"],
         foreground=colors["nav_inactive_fg"],
         font=fonts["body_bold"],
-        padding=(16, 8),
+        padding=(16, 12),
         borderwidth=0,
     )
     style.map(
         "Nav.TButton",
-        background=[("active", colors["accent_tint"]), ("!active", colors["nav_inactive"])],
+        background=[("active", colors["accent_tint"]), ("!active", colors["nav_bg"])],
         foreground=[("active", colors["accent_dark"]), ("!active", colors["nav_inactive_fg"])],
     )
     style.configure(
@@ -117,12 +117,12 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
         background=colors["nav_active"],
         foreground=colors["nav_active_fg"],
         font=fonts["body_bold"],
-        padding=(16, 8),
+        padding=(16, 12),
         borderwidth=0,
     )
     style.map(
         "NavActive.TButton",
-        background=[("active", colors["accent_dark"]), ("!active", colors["nav_active"])],
+        background=[("active", colors["nav_active"]), ("!active", colors["nav_active"])],
         foreground=[("active", colors["nav_active_fg"]), ("!active", colors["nav_active_fg"])],
     )
 
@@ -130,13 +130,7 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
     style.configure("HomeTitle.TLabel", background=colors["card"], foreground=colors["text"], font=fonts["title"])
     style.configure("HomeBody.TLabel", background=colors["card"], foreground=colors["muted"], font=fonts["body"])
 
-    style.configure("Header.TLabel", background=colors["header"], foreground="#FFFFFF", font=fonts["display"])
-    style.configure(
-        "HeaderSub.TLabel",
-        background=colors["header"],
-        foreground=colors["header_subtext"],
-        font=fonts["small"],
-    )
+    style.configure("Header.TLabel", background=colors["accent"], foreground="#FFFFFF", font=fonts["display"])
     style.configure(
         "PageTitle.TLabel",
         background=colors["bg"],
@@ -157,21 +151,6 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
     )
     style.configure("Section.TLabel", background=colors["card"], foreground=colors["text"], font=fonts["section"])
     style.configure("Muted.TLabel", background=colors["card"], foreground=colors["muted"], font=fonts["small"])
-    style.configure("Subtle.TLabel", background=colors["card_alt"], foreground=colors["text"], font=fonts["body"])
-    style.configure(
-        "SubtleMuted.TLabel",
-        background=colors["card_alt"],
-        foreground=colors["muted"],
-        font=fonts["small"],
-    )
-    style.configure("Toolbar.TLabel", background=colors["card"], foreground=colors["text"], font=fonts["body"])
-    style.configure(
-        "ToolbarMuted.TLabel",
-        background=colors["card"],
-        foreground=colors["muted"],
-        font=fonts["small"],
-    )
-    style.configure("Status.TLabel", background=colors["bg"], foreground=colors["muted"], font=fonts["small"])
     style.configure("TLabel", background=colors["card"], foreground=colors["text"], font=fonts["body"])
 
     style.configure(
@@ -182,6 +161,7 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
         bordercolor=colors["border"],
         lightcolor=colors["border"],
         darkcolor=colors["border"],
+        insertcolor=colors["text"]
     )
     style.configure(
         "TCombobox",
@@ -197,12 +177,6 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
         "TCombobox",
         fieldbackground=[("readonly", colors["input_bg"])],
         foreground=[("readonly", colors["text"])],
-    )
-    style.configure("TCheckbutton", background=colors["card"], foreground=colors["text"], font=fonts["body"])
-    style.map(
-        "TCheckbutton",
-        background=[("active", colors["card"])],
-        foreground=[("active", colors["text"])],
     )
 
     style.configure(
@@ -220,16 +194,16 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
     )
     style.configure(
         "Ghost.TButton",
-        background=colors["card_alt"],
-        foreground=colors["accent_dark"],
+        background=colors["card"],
+        foreground=colors["accent"],
         font=fonts["body_bold"],
         padding=(11, 6),
-        borderwidth=0,
+        borderwidth=1,
     )
     style.map(
         "Ghost.TButton",
-        background=[("active", colors["accent_soft"]), ("!active", colors["card_alt"])],
-        foreground=[("active", colors["accent_dark"]), ("!active", colors["accent_dark"])],
+        background=[("active", colors["accent_soft"]), ("!active", colors["card"])],
+        foreground=[("active", colors["accent_dark"]), ("!active", colors["accent"])],
     )
 
     style.configure(
@@ -238,7 +212,7 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
         fieldbackground=colors["card"],
         foreground=colors["text"],
         font=fonts["small"],
-        rowheight=32,
+        rowheight=35,
         borderwidth=0,
     )
     style.configure(
@@ -247,26 +221,19 @@ def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
         foreground=colors["text"],
         font=fonts["body_bold"],
         relief="flat",
-        padding=(8, 8),
+        padding=(8, 10),
     )
     style.map(
         "Treeview",
         background=[("selected", colors["accent"])],
         foreground=[("selected", "#FFFFFF")],
     )
-    style.map(
-        "Treeview.Heading",
-        background=[("active", colors["accent_tint"]), ("!active", colors["card_alt"])],
-        foreground=[("active", colors["accent_dark"]), ("!active", colors["text"])],
-    )
-    style.configure(
-        "Vertical.TScrollbar",
-        background=colors["card_alt"],
-        troughcolor=colors["bg"],
-        arrowcolor=colors["accent_dark"],
-        bordercolor=colors["border"],
-        lightcolor=colors["card_alt"],
-        darkcolor=colors["card_alt"],
-    )
+
+    # --- ESTILOS DE ROLES v8.3 (Colores Distintivos) ---
+    style.configure("Estudiante.TButton", background="#2563EB", foreground="#FFFFFF", font=fonts["body_bold"])
+    style.configure("Personal.TButton", background="#9D553B", foreground="#FFFFFF", font=fonts["body_bold"])
+    style.configure("Familiar.TButton", background="#16A34A", foreground="#FFFFFF", font=fonts["body_bold"])
 
     return colors, fonts
+
+

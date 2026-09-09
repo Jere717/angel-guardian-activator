@@ -370,28 +370,37 @@ class ActivationProgramApp:
         self._tooltip_manager.set_palette(self.colors)
 
     def _build_ui(self) -> None:
-        main = ttk.Frame(self.root, style="App.TFrame")
-        main.pack(fill="both", expand=True)
-
-        header = tk.Canvas(main, height=96, highlightthickness=0, bg=self.colors["bg"])
-        header.pack(fill="x")
-        header.bind("<Configure>", self._draw_header)
-        self.header = header
-
+        # Inicialización de diccionarios de navegación v8.0.1 (Fix crash)
         self._views = {}
         self._nav_buttons = {}
         self._current_view = None
 
-        nav = ttk.Frame(main, padding=(18, 8), style="Nav.TFrame")
-        nav.pack(fill="x")
+        main = ttk.Frame(self.root, style="App.TFrame")
+        main.pack(fill="both", expand=True)
+
+        header = tk.Canvas(main, height=70, highlightthickness=0, bg=self.colors["bg"])
+        header.pack(fill="x")
+        header.bind("<Configure>", self._draw_header)
+        self.header = header
+
+        # Contenedor para Sidebar + Contenido
+        body_container = ttk.Frame(main, style="App.TFrame")
+        body_container.pack(fill="both", expand=True)
+
+        # BARRA LATERAL (v8.0)
+        nav = ttk.Frame(body_container, width=200, padding=(10, 20), style="Nav.TFrame")
+        nav.pack(side="left", fill="y")
+        nav.pack_propagate(False) # Mantener ancho fijo
         self._build_navbar(nav)
 
-        view_stack = ttk.Frame(main, style="App.TFrame")
-        view_stack.pack(fill="both", expand=True)
+        # ÁREA DE CONTENIDO
+        view_stack = ttk.Frame(body_container, style="App.TFrame")
+        view_stack.pack(side="left", fill="both", expand=True)
         view_stack.rowconfigure(0, weight=1)
         view_stack.columnconfigure(0, weight=1)
         self._view_stack = view_stack
 
+        # Creación secuencial de vistas
         home_view = self._create_view("home", padding=18)
         self._build_home_view(home_view)
 
@@ -428,12 +437,12 @@ class ActivationProgramApp:
 
     def _build_navbar(self, frame: ttk.Frame) -> None:
         nav_items = [
-            ("home", "Inicio"),
-            ("users", "Usuarios"),
-            ("gatilladores", "Gatilladores"),
-            ("details", "Detalle/QR"),
-            ("config", "Configuracion"),
-            ("activity", "Actividad"),
+            ("home", "🏠 Inicio"),
+            ("users", "👥 Usuarios"),
+            ("gatilladores", "🛡️ Gatilladores"),
+            ("details", "🔍 Detalle/QR"),
+            ("config", "⚙️ Configuración"),
+            ("activity", "📋 Actividad"),
         ]
         for idx, (key, label) in enumerate(nav_items):
             btn = ttk.Button(
@@ -442,7 +451,7 @@ class ActivationProgramApp:
                 style="Nav.TButton",
                 command=lambda k=key: self._show_view(k),
             )
-            btn.pack(side="left", padx=(0 if idx == 0 else 8, 0))
+            btn.pack(side="top", fill="x", pady=2)
             self._nav_buttons[key] = btn
 
     def _show_view(self, key: str) -> None:
@@ -560,9 +569,17 @@ class ActivationProgramApp:
         self.grade_entry = ttk.Entry(create_panel, textvariable=self.grade_var, width=8)
         self.grade_entry.grid(row=3, column=4, sticky="w", padx=(12, 0))
 
-        # Contador dinámico y límite (v7.0.5)
+        # --- NUEVO: CARGO PARA PERSONAL v7.1.4 ---
+        self.rank_label = ttk.Label(create_panel, text="Cargo")
+        self.rank_label.grid(row=2, column=4, sticky="w", padx=(12, 0))
+        self.rank_var = tk.StringVar(value="Maestro")
+        self.rank_combo = ttk.Combobox(create_panel, textvariable=self.rank_var, state="readonly", width=15)
+        self.rank_combo["values"] = ["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"]
+        self.rank_combo.grid(row=3, column=4, sticky="w", padx=(12, 0))
+
         self.grade_counter_var = tk.StringVar(value="0/3")
         self.grade_counter_label = ttk.Label(create_panel, textvariable=self.grade_counter_var, style="Muted.TLabel")
+        # El contador se posiciona al lado del campo de grado
         self.grade_counter_label.grid(row=3, column=5, sticky="w", padx=(4, 0))
 
         def limit_grade(*args):
@@ -575,10 +592,10 @@ class ActivationProgramApp:
         self.grade_var.trace_add("write", limit_grade)
 
         self.grade_hint = ttk.Label(create_panel, text="(Ej: 7A)", style="Muted.TLabel")
-        self.grade_hint.grid(row=3, column=5, sticky="w", padx=(4, 0))
+        self.grade_hint.grid(row=3, column=6, sticky="w", padx=(4, 0))
 
         ttk.Button(create_panel, text="Crear usuario", style="Accent.TButton", command=self._create_user).grid(
-            row=3, column=6, sticky="w", padx=(16, 0)
+            row=3, column=7, sticky="w", padx=(16, 0)
         )
 
         list_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
@@ -600,21 +617,28 @@ class ActivationProgramApp:
 
         ttk.Label(assign_panel, text="Seleccionar Personal:").grid(row=1, column=0, sticky="w", pady=(8, 0))
         self.staff_selector_var = tk.StringVar()
-        self.staff_combo = ttk.Combobox(assign_panel, textvariable=self.staff_selector_var, state="readonly", width=40)
+        self.staff_combo = ttk.Combobox(assign_panel, textvariable=self.staff_selector_var, state="readonly", width=35)
         self.staff_combo.grid(row=2, column=0, sticky="w")
 
         ttk.Button(assign_panel, text="↻", width=3, command=self._refresh_staff_list).grid(row=2, column=1, sticky="w", padx=4)
 
+        # --- NUEVO: SELECTOR DE CARGO TÁCTICO v7.1.1 ---
+        ttk.Label(assign_panel, text="Cargo Institucional:").grid(row=1, column=2, sticky="w", padx=(12, 0), pady=(8, 0))
+        self.gat_rank_var = tk.StringVar(value="Maestro")
+        self.gat_rank_combo = ttk.Combobox(assign_panel, textvariable=self.gat_rank_var, state="readonly", width=15)
+        self.gat_rank_combo["values"] = ["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"]
+        self.gat_rank_combo.grid(row=2, column=2, sticky="w", padx=(12, 0))
+
         self.gat_pass_var = tk.StringVar()
-        ttk.Label(assign_panel, text="Definir Contraseña:").grid(row=1, column=2, sticky="w", padx=(24, 0), pady=(8, 0))
-        ttk.Entry(assign_panel, textvariable=self.gat_pass_var, show="*", width=20).grid(row=2, column=2, sticky="w", padx=(24, 0))
+        ttk.Label(assign_panel, text="Contraseña Táctica:").grid(row=1, column=3, sticky="w", padx=(12, 0), pady=(8, 0))
+        ttk.Entry(assign_panel, textvariable=self.gat_pass_var, show="*", width=15).grid(row=2, column=3, sticky="w", padx=(12, 0))
 
         ttk.Button(
             assign_panel,
             text="OTORGAR PRIVILEGIOS",
             style="Accent.TButton",
             command=self._promote_staff_to_gatillador
-        ).grid(row=2, column=3, sticky="w", padx=(16, 0))
+        ).grid(row=2, column=4, sticky="w", padx=(16, 0))
 
         # --- LISTA DE GATILLADORES ACTIVOS ---
         list_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
@@ -656,6 +680,13 @@ class ActivationProgramApp:
         ttk.Button(actions, text="🗑️ QUITAR ROL GATILLADOR", style="Ghost.TButton", command=self._demote_gatillador).pack(side="right", padx=(0, 8))
 
     def _build_details_view(self, parent: ttk.Frame) -> None:
+        container = ttk.Frame(parent, style="App.TFrame")
+        container.pack(fill="both", expand=True)
+        body = self._build_scrollable_panel(container)
+        self._build_details_panel(body)
+
+    def _build_details_view(self, parent: ttk.Frame) -> None:
+        """v8.0.1: Construye el contenedor con scroll para los detalles."""
         container = ttk.Frame(parent, style="App.TFrame")
         container.pack(fill="both", expand=True)
         body = self._build_scrollable_panel(container)
@@ -820,7 +851,7 @@ class ActivationProgramApp:
         self.tree.column("uid", width=220, anchor="w")
         self.tree.column("first_name", width=140)
         self.tree.column("last_name", width=140)
-        self.tree.column("role", width=80, anchor="center")
+        self.tree.column("role", width=120, anchor="center") # Aumentado para cargos
         self.tree.column("initial_grade", width=80, anchor="center")
         self.tree.column("activated", width=90, anchor="center")
         self.tree.column("device_count", width=90, anchor="center")
@@ -1152,16 +1183,16 @@ class ActivationProgramApp:
 
         canvas.create_text(
             24,
-            40,
-            text="Activador de Usuarios",
+            25,
+            text="Panel de Activación Táctica",
             anchor="w",
             fill="#FFFFFF",
             font=self.fonts["display"],
         )
         canvas.create_text(
             24,
-            68,
-            text="Gestion de usuarios y QR",
+            50,
+            text="SISTEMA ÁNGEL GUARDIÁN - IDENTIDAD AGROTÉCNICA",
             anchor="w",
             fill=self.colors["header_subtext"],
             font=self.fonts["small"],
@@ -1207,18 +1238,31 @@ class ActivationProgramApp:
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _toggle_grade_field(self) -> None:
-        is_student = self.role_var.get().strip().lower() == "estudiante"
-        state = "normal" if is_student else "disabled"
-        self.grade_entry.configure(state=state)
+        role = self.role_var.get().strip().lower()
+        is_student = role == "estudiante"
+        is_personal = role == "personal"
+
+        # Lógica para Estudiantes (Grado)
+        self.grade_entry.configure(state="normal" if is_student else "disabled")
         if is_student:
             self.grade_label.grid()
             self.grade_entry.grid()
+            self.grade_counter_label.grid()
             self.grade_hint.grid()
         else:
             self.grade_label.grid_remove()
             self.grade_entry.grid_remove()
+            self.grade_counter_label.grid_remove()
             self.grade_hint.grid_remove()
             self.grade_var.set("")
+
+        # Lógica para Personal (Cargo/Rank)
+        if is_personal:
+            self.rank_label.grid()
+            self.rank_combo.grid()
+        else:
+            self.rank_label.grid_remove()
+            self.rank_combo.grid_remove()
 
     def _profile_key_from_label(self, label: str) -> str:
         return self.server_profile_label_to_key.get(label, "personal_maestros")
@@ -1520,6 +1564,7 @@ class ActivationProgramApp:
                 "last_name": last_name,
                 "role": role,
                 "initial_grade": grade,
+                "rank": self.rank_var.get() if role == "personal" else None
             }
             return self.api.post("/api/users", payload)
 
@@ -1701,13 +1746,24 @@ class ActivationProgramApp:
         grade_entry = ttk.Entry(grade_container, textvariable=grade_var, width=8)
         grade_entry.pack(side="left")
 
+        # --- NUEVO: EDITAR CARGO v7.1.4 ---
+        ttk.Label(dialog, text="Cargo (Solo Personal)").grid(row=10, column=0, sticky="w", padx=12, pady=(8, 0))
+        edit_rank_var = tk.StringVar(value=user.get("rank", "Maestro"))
+        edit_rank_combo = ttk.Combobox(dialog, textvariable=edit_rank_var, state="readonly", values=["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"])
+        edit_rank_combo.grid(row=11, column=0, padx=12)
+
         edit_counter_var = tk.StringVar(value=f"{len(grade_var.get())}/3")
         edit_counter_label = ttk.Label(grade_container, textvariable=edit_counter_var, style="Muted.TLabel")
         edit_counter_label.pack(side="left", padx=4)
 
         def toggle_grade(*_args):
-            is_student = role_var.get().strip().lower() == "estudiante"
+            role_val = role_var.get().strip().lower()
+            is_student = role_val == "estudiante"
+            is_personal = role_val == "personal"
+
             grade_entry.configure(state="normal" if is_student else "disabled")
+            edit_rank_combo.configure(state="readonly" if is_personal else "disabled")
+
             if not is_student:
                 grade_var.set("")
 
@@ -1734,6 +1790,7 @@ class ActivationProgramApp:
                 "last_name": last_name_var.get().strip(),
                 "role": role_var.get().strip(),
                 "initial_grade": grade_value,
+                "rank": edit_rank_var.get() if role_var.get().strip().lower() == "personal" else None,
                 "active": active_var.get(),
             }
 
@@ -1941,6 +1998,7 @@ class ActivationProgramApp:
         label = self.staff_selector_var.get()
         user_id = self._staff_id_map.get(label)
         password = self.gat_pass_var.get().strip()
+        cargo = self.gat_rank_var.get()
 
         if not user_id:
             messagebox.showwarning("Selección", "Seleccione un miembro del personal de la lista.")
@@ -1950,13 +2008,19 @@ class ActivationProgramApp:
             return
 
         def task():
-            return self.api.patch(f"/api/users/{user_id}", {"is_gatillador": True, "password": password})
+            # v7.1.2: El rol técnico se mantiene como 'personal' para no romper FCM/Filtros.
+            # El cargo (Director, etc) se guarda en la nueva columna 'rank'.
+            return self.api.patch(f"/api/users/{user_id}", {
+                "is_gatillador": True,
+                "password": password,
+                "rank": cargo
+            })
 
         def success(_):
             self.gat_pass_var.set("")
             self.staff_selector_var.set("")
             self._refresh_all()
-            messagebox.showinfo("Éxito", "Privilegios otorgados. El usuario ahora es Gatillador.")
+            messagebox.showinfo("Éxito", f"Privilegios otorgados. El usuario ahora es {cargo} con acceso Táctico.")
 
         self._run_task("Promoviendo personal", task, success)
 
@@ -2030,12 +2094,13 @@ class ActivationProgramApp:
 
             # --- ÁRBOL 1: TODOS LOS USUARIOS ---
             activated = bool(user.get("activated"))
+            display_role = user.get("rank") or user.get("role", "-") # v7.1.4: Mostrar cargo si existe
             row_values = (
                 user.get("user_id", "-"),
                 user.get("uid", "-"),
                 user.get("first_name", "-"),
                 user.get("last_name", "-"),
-                user.get("role", "-"),
+                display_role,
                 user.get("initial_grade") or "-",
                 "Si" if activated else "No",
                 str(user.get("device_count")) if user.get("device_count") is not None else "-",
