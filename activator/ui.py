@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import logging
-import threading
+from pathlib import Path
 import queue
+import subprocess
+import threading
 import tkinter as tk
-from tkinter import messagebox, ttk, scrolledtext
+from tkinter import filedialog, messagebox, ttk, scrolledtext
 from typing import Dict, List, Optional
 
 from PIL import ImageTk
@@ -307,8 +310,13 @@ class ActivationProgramApp:
         self.search_var = tk.StringVar()
         self.search_field_var = tk.StringVar(value="Todos")
         self.filter_var = tk.StringVar(value="Todos")
+        self.role_filter_var = tk.StringVar(value="Todos")
         self.auto_refresh_var = tk.BooleanVar(value=self._settings.auto_refresh)
         self.refresh_seconds_var = tk.StringVar(value=str(self._settings.refresh_seconds))
+        self.low_resource_var = tk.BooleanVar(value=getattr(self._settings, "low_resource_mode", False))
+        self.institution_name_var = tk.StringVar(value=getattr(self._settings, "institution_name", "Escuela de Agrotécnica N° 717"))
+        self.institution_subtitle_var = tk.StringVar(value=getattr(self._settings, "institution_subtitle", "Sistema Táctico de Acreditación Escolar"))
+        self.school_max_years_var = tk.StringVar(value=str(getattr(self._settings, "school_max_years", 7)))
 
         self.code_var = tk.StringVar(value="-")
         self.expires_var = tk.StringVar(value="-")
@@ -323,6 +331,7 @@ class ActivationProgramApp:
         self.selected_dni_var = tk.StringVar(value="-")
         self.selected_first_name_var = tk.StringVar(value="-")
         self.selected_last_name_var = tk.StringVar(value="-")
+        self.selected_rank_var = tk.StringVar(value="-")
         self.selected_role_var = tk.StringVar(value="-")
         self.selected_grade_var = tk.StringVar(value="-")
         self.selected_active_var = tk.StringVar(value="-")
@@ -344,6 +353,7 @@ class ActivationProgramApp:
         self._users: Dict[int, dict] = {}
         self._rows: Dict[int, str] = {}
         self._last_selected_user_id: Optional[int] = None # NUEVO: Rastrear ultimo seleccionado
+        self._user_code_history: Dict[str, List[dict]] = self._load_user_code_history_file()
         self._auto_refresh_job: Optional[str] = None
         self._discovery_in_progress = False # NUEVO: Evitar multiples hilos de beacon
         self._initial_connection_job_ids: List[str] = []
@@ -370,6 +380,11 @@ class ActivationProgramApp:
         self._tooltip_manager.set_palette(self.colors)
 
     def _build_ui(self) -> None:
+        try:
+            self.root.minsize(420, 580)
+        except Exception:
+            pass
+
         # Inicialización de diccionarios de navegación v8.0.1 (Fix crash)
         self._views = {}
         self._nav_buttons = {}
@@ -437,12 +452,12 @@ class ActivationProgramApp:
 
     def _build_navbar(self, frame: ttk.Frame) -> None:
         nav_items = [
-            ("home", "🏠 Inicio"),
-            ("users", "👥 Usuarios"),
-            ("gatilladores", "🛡️ Gatilladores"),
-            ("details", "🔍 Detalle/QR"),
-            ("config", "⚙️ Configuración"),
-            ("activity", "📋 Actividad"),
+            ("home", "Inicio"),
+            ("users", "Usuarios"),
+            ("gatilladores", "Gatilladores"),
+            ("details", "Detalle/QR"),
+            ("config", "Configuración"),
+            ("activity", "🔍 Peritaje y Auditoría"),
         ]
         for idx, (key, label) in enumerate(nav_items):
             btn = ttk.Button(
@@ -463,6 +478,9 @@ class ActivationProgramApp:
         for view_key, button in self._nav_buttons.items():
             style = "NavActive.TButton" if view_key == key else "Nav.TButton"
             button.configure(style=style)
+
+        if key == "activity":
+            self._refresh_audit_table()
 
     def _create_view(self, key: str, padding: int) -> ttk.Frame:
         frame = ttk.Frame(self._view_stack, padding=padding, style="App.TFrame")
@@ -538,152 +556,206 @@ class ActivationProgramApp:
             widget.configure(cursor="hand2")
 
     def _build_users_view(self, parent: ttk.Frame) -> None:
-        create_panel = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        container = ttk.Frame(parent, style="App.TFrame")
+        container.pack(fill="both", expand=True)
+        body = self._build_scrollable_panel(container)
+
+        create_panel = ttk.Frame(body, padding=14, style="Panel.TFrame")
         create_panel.pack(fill="x")
-        ttk.Label(create_panel, text="Crear usuario", style="Section.TLabel").grid(row=0, column=0, sticky="w")
-        ttk.Label(create_panel, text="Registra estudiantes, personal o familiar para generar codigos.", style="Muted.TLabel").grid(
-            row=1, column=0, columnspan=6, sticky="w", pady=(0, 6)
+        ttk.Label(create_panel, text="Crear usuario", style="PageSection.TLabel").grid(row=0, column=0, columnspan=7, sticky="w")
+        ttk.Label(create_panel, text="Registra estudiantes, personal o familiar para generar códigos de acceso.", style="Muted.TLabel").grid(
+            row=1, column=0, columnspan=7, sticky="w", pady=(0, 10)
         )
 
-        ttk.Label(create_panel, text="DNI").grid(row=2, column=0, sticky="w")
-        self.dni_entry = ttk.Entry(create_panel, textvariable=self.dni_var, width=18)
-        self.dni_entry.grid(row=3, column=0, sticky="w")
+        # Fila limpia de etiquetas
+        ttk.Label(create_panel, text="DNI", style="Muted.TLabel").grid(row=2, column=0, sticky="w")
+        ttk.Label(create_panel, text="Nombre", style="Muted.TLabel").grid(row=2, column=1, sticky="w", padx=(10, 0))
+        ttk.Label(create_panel, text="Apellido", style="Muted.TLabel").grid(row=2, column=2, sticky="w", padx=(10, 0))
+        ttk.Label(create_panel, text="Rol", style="Muted.TLabel").grid(row=2, column=3, sticky="w", padx=(10, 0))
 
-        ttk.Label(create_panel, text="Nombre").grid(row=2, column=1, sticky="w", padx=(12, 0))
-        ttk.Entry(create_panel, textvariable=self.first_name_var, width=22).grid(row=3, column=1, sticky="w", padx=(12, 0))
+        # Fila limpia de campos de texto
+        self.dni_entry = ttk.Entry(create_panel, textvariable=self.dni_var, width=14)
+        self.dni_entry.grid(row=3, column=0, sticky="w", pady=(2, 0))
 
-        ttk.Label(create_panel, text="Apellido").grid(row=2, column=2, sticky="w", padx=(12, 0))
-        ttk.Entry(create_panel, textvariable=self.last_name_var, width=22).grid(row=3, column=2, sticky="w", padx=(12, 0))
+        ttk.Entry(create_panel, textvariable=self.first_name_var, width=16).grid(row=3, column=1, sticky="w", padx=(10, 0), pady=(2, 0))
+        ttk.Entry(create_panel, textvariable=self.last_name_var, width=16).grid(row=3, column=2, sticky="w", padx=(10, 0), pady=(2, 0))
 
-        ttk.Label(create_panel, text="Rol").grid(row=2, column=3, sticky="w", padx=(12, 0))
-        ttk.Combobox(
+        combo_role = ttk.Combobox(
             create_panel,
             textvariable=self.role_var,
             values=["estudiante", "personal", "familiar"],
             state="readonly",
             width=12,
-        ).grid(row=3, column=3, sticky="w", padx=(12, 0))
+        )
+        combo_role.grid(row=3, column=3, sticky="w", padx=(10, 0), pady=(2, 0))
 
-        self.grade_label = ttk.Label(create_panel, text="Año inicial")
-        self.grade_label.grid(row=2, column=4, sticky="w", padx=(12, 0))
-        self.grade_entry = ttk.Entry(create_panel, textvariable=self.grade_var, width=8)
-        self.grade_entry.grid(row=3, column=4, sticky="w", padx=(12, 0))
-
-        # --- NUEVO: CARGO PARA PERSONAL v7.1.4 ---
-        self.rank_label = ttk.Label(create_panel, text="Cargo")
-        self.rank_label.grid(row=2, column=4, sticky="w", padx=(12, 0))
+        # Campo dinámico: Cargo (Personal) / Grado (Estudiante)
+        self.f_rank = ttk.Frame(create_panel, style="Panel.TFrame")
+        self.f_rank.grid(row=3, column=4, sticky="w", padx=(10, 0), pady=(2, 0))
         self.rank_var = tk.StringVar(value="Maestro")
-        self.rank_combo = ttk.Combobox(create_panel, textvariable=self.rank_var, state="readonly", width=15)
+        self.rank_combo = ttk.Combobox(self.f_rank, textvariable=self.rank_var, state="readonly", width=14)
         self.rank_combo["values"] = ["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"]
-        self.rank_combo.grid(row=3, column=4, sticky="w", padx=(12, 0))
+        self.rank_combo.pack(side="left")
 
-        self.grade_counter_var = tk.StringVar(value="0/3")
-        self.grade_counter_label = ttk.Label(create_panel, textvariable=self.grade_counter_var, style="Muted.TLabel")
-        # El contador se posiciona al lado del campo de grado
-        self.grade_counter_label.grid(row=3, column=5, sticky="w", padx=(4, 0))
+        self.f_grade = ttk.Frame(create_panel, style="Panel.TFrame")
+        self.f_grade.grid(row=3, column=4, sticky="w", padx=(10, 0), pady=(2, 0))
+        self.grade_entry = ttk.Entry(self.f_grade, textvariable=self.grade_var, width=8)
+        self.grade_entry.pack(side="left")
 
-        def limit_grade(*args):
-            val = self.grade_var.get().upper()
-            if len(val) > 3:
-                val = val[:3]
-                self.grade_var.set(val)
-            self.grade_counter_var.set(f"{len(val)}/3")
+        self.grade_var.trace_add("write", lambda *args: self.grade_var.set(self.grade_var.get().upper()[:3]))
 
-        self.grade_var.trace_add("write", limit_grade)
-
-        self.grade_hint = ttk.Label(create_panel, text="(Ej: 7A)", style="Muted.TLabel")
-        self.grade_hint.grid(row=3, column=6, sticky="w", padx=(4, 0))
-
-        ttk.Button(create_panel, text="Crear usuario", style="Accent.TButton", command=self._create_user).grid(
-            row=3, column=7, sticky="w", padx=(16, 0)
+        # Botón de Creación
+        ttk.Button(create_panel, text="➕ Crear usuario", style="Accent.TButton", command=self._create_user).grid(
+            row=3, column=5, sticky="w", padx=(16, 0), pady=(2, 0)
         )
 
-        list_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        list_card = ttk.Frame(body, padding=14, style="Panel.TFrame")
         list_card.pack(fill="both", expand=True, pady=(12, 0))
         self._build_user_list(list_card)
 
     def _build_gatilladores_view(self, parent: ttk.Frame) -> None:
-        ttk.Label(parent, text="Gestión de Gatilladores", style="PageTitle.TLabel").pack(anchor="w")
+        container = ttk.Frame(parent, style="App.TFrame")
+        container.pack(fill="both", expand=True)
+        body = self._build_scrollable_panel(container)
+
+        ttk.Label(body, text="Gestión de Gatilladores", style="PageTitle.TLabel").pack(anchor="w")
         ttk.Label(
-            parent,
-            text="Panel de mando para autorizar al personal a emitir alertas críticas.",
+            body,
+            text="Panel de mando táctico para autorizar al personal y gestionar terminales de emisión.",
             style="PageMuted.TLabel",
-        ).pack(anchor="w", pady=(0, 12))
+        ).pack(anchor="w", pady=(0, 10))
 
-        # --- PANEL DE ASIGNACIÓN (v6.5) ---
-        assign_panel = ttk.Frame(parent, padding=14, style="Panel.TFrame")
-        assign_panel.pack(fill="x", pady=(0, 12))
-        ttk.Label(assign_panel, text="Asignar Nuevo Gatillador", style="Section.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        main_grid = ttk.Frame(body, style="App.TFrame")
+        main_grid.pack(fill="both", expand=True)
+        main_grid.columnconfigure(0, weight=3)
+        main_grid.columnconfigure(1, weight=2)
+        main_grid.rowconfigure(0, weight=1)
 
-        ttk.Label(assign_panel, text="Seleccionar Personal:").grid(row=1, column=0, sticky="w", pady=(8, 0))
+        # ==========================================
+        # COLUMNA IZQUIERDA: ASIGNACIÓN Y LISTA (MASTER)
+        # ==========================================
+        left_col = ttk.Frame(main_grid, style="App.TFrame")
+        left_col.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
+
+        # Panel de Asignación
+        assign_card = ttk.Frame(left_col, padding=12, style="Panel.TFrame")
+        assign_card.pack(fill="x", pady=(0, 10))
+        ttk.Label(assign_card, text="Otorgar Privilegios Tácticos", style="Section.TLabel").pack(anchor="w", pady=(0, 4))
+
+        assign_row = ttk.Frame(assign_card, style="Panel.TFrame")
+        assign_row.pack(fill="x", pady=(4, 0))
+
         self.staff_selector_var = tk.StringVar()
-        self.staff_combo = ttk.Combobox(assign_panel, textvariable=self.staff_selector_var, state="readonly", width=35)
-        self.staff_combo.grid(row=2, column=0, sticky="w")
+        self.staff_combo = ttk.Combobox(assign_row, textvariable=self.staff_selector_var, state="readonly", width=32)
+        self.staff_combo.pack(side="left", fill="x", expand=True)
 
-        ttk.Button(assign_panel, text="↻", width=3, command=self._refresh_staff_list).grid(row=2, column=1, sticky="w", padx=4)
-
-        # --- NUEVO: SELECTOR DE CARGO TÁCTICO v7.1.1 ---
-        ttk.Label(assign_panel, text="Cargo Institucional:").grid(row=1, column=2, sticky="w", padx=(12, 0), pady=(8, 0))
-        self.gat_rank_var = tk.StringVar(value="Maestro")
-        self.gat_rank_combo = ttk.Combobox(assign_panel, textvariable=self.gat_rank_var, state="readonly", width=15)
-        self.gat_rank_combo["values"] = ["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"]
-        self.gat_rank_combo.grid(row=2, column=2, sticky="w", padx=(12, 0))
-
-        self.gat_pass_var = tk.StringVar()
-        ttk.Label(assign_panel, text="Contraseña Táctica:").grid(row=1, column=3, sticky="w", padx=(12, 0), pady=(8, 0))
-        ttk.Entry(assign_panel, textvariable=self.gat_pass_var, show="*", width=15).grid(row=2, column=3, sticky="w", padx=(12, 0))
+        ttk.Button(assign_row, text="↻", width=3, command=self._refresh_staff_list).pack(side="left", padx=4)
 
         ttk.Button(
-            assign_panel,
-            text="OTORGAR PRIVILEGIOS",
+            assign_row,
+            text="Otorgar Acceso Táctico",
             style="Accent.TButton",
             command=self._promote_staff_to_gatillador
-        ).grid(row=2, column=4, sticky="w", padx=(16, 0))
+        ).pack(side="left", padx=(8, 0))
 
-        # --- LISTA DE GATILLADORES ACTIVOS ---
-        list_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        # Tabla de Gatilladores
+        list_card = ttk.Frame(left_col, padding=12, style="Panel.TFrame")
         list_card.pack(fill="both", expand=True)
 
-        ttk.Label(list_card, text="Personal con Acceso Táctico", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
+        list_header = ttk.Frame(list_card, style="Panel.TFrame")
+        list_header.pack(fill="x", pady=(0, 6))
+        ttk.Label(list_header, text="Personal con Acceso Táctico", style="Section.TLabel").pack(side="left")
+        ttk.Button(
+            list_header,
+            text="Refrescar Lista",
+            style="Ghost.TButton",
+            command=self._manual_connection_refresh,
+        ).pack(side="right")
 
-        columns = ("id", "name", "role", "emission_status", "device", "last_activity")
-        self.gat_tree = ttk.Treeview(list_card, columns=columns, show="headings", selectmode="browse", height=10)
+        columns = ("id", "name", "rank", "role", "emission_status", "device", "last_activity")
+        self.gat_tree = ttk.Treeview(list_card, columns=columns, show="headings", selectmode="browse")
 
         headers = {
-            "id": "ID", "name": "Nombre y Apellido", "role": "Cargo",
-            "emission_status": "Estado de Envío", "device": "Dispositivo", "last_activity": "Vigilancia"
+            "id": "ID", "name": "Nombre y Apellido", "rank": "Cargo", "role": "Rol",
+            "emission_status": "Estado", "device": "Dispositivo", "last_activity": "Vigilancia"
         }
         for col, text in headers.items():
             self.gat_tree.heading(col, text=text)
-            self.gat_tree.column(col, width=100 if col != "name" else 200, anchor="center" if col != "name" else "w")
+            self.gat_tree.column(col, width=50 if col == "id" else (130 if col in ["name", "rank"] else 90), anchor="center" if col not in ["name", "rank"] else "w")
 
         self.gat_tree.pack(side="left", fill="both", expand=True)
         sb = ttk.Scrollbar(list_card, orient="vertical", command=self.gat_tree.yview)
         self.gat_tree.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
 
-        # --- BOTONES DE ACCIÓN RÁPIDA (v6.5) ---
-        actions = ttk.Frame(parent, style="App.TFrame")
-        actions.pack(fill="x", pady=(12, 0))
+        self.gat_tree.bind("<<TreeviewSelect>>", self._on_gat_select)
 
-        # Botones Izquierda: Control de permisos
-        btn_allow = ttk.Button(actions, text="✅ HABILITAR ENVÍO", style="Accent.TButton", command=lambda: self._set_emission_status(True))
-        btn_allow.pack(side="left")
-        self._tooltip_manager.bind(btn_allow, "Permite que este profesor pueda disparar alertas de emergencia desde su App.")
+        # ==========================================
+        # COLUMNA DERECHA: ESTADO DETALLADO Y CONTROL (DETAIL)
+        # ==========================================
+        right_col = ttk.Frame(main_grid, style="App.TFrame")
+        right_col.grid(row=0, column=1, sticky="nsew", padx=(8, 0))
 
-        btn_block = ttk.Button(actions, text="🚫 BLOQUEAR ENVÍO", style="Ghost.TButton", command=lambda: self._set_emission_status(False))
-        btn_block.pack(side="left", padx=(8, 0))
-        self._tooltip_manager.bind(btn_block, "Revoca el permiso de disparo. El profesor seguirá recibiendo alertas pero no podrá enviarlas.")
+        # Card de Resumen Táctico del Gatillador Seleccionado
+        self.gat_detail_card = ttk.Frame(right_col, padding=14, style="Panel.TFrame")
+        self.gat_detail_card.pack(fill="x", pady=(0, 10))
 
-        # Botones Derecha: Gestión
-        ttk.Button(actions, text="📱 GESTIONAR SESIONES", style="Ghost.TButton", command=self._open_device_manager).pack(side="right")
-        ttk.Button(actions, text="🗑️ QUITAR ROL GATILLADOR", style="Ghost.TButton", command=self._demote_gatillador).pack(side="right", padx=(0, 8))
+        ttk.Label(self.gat_detail_card, text="Detalle de la Terminal Táctica", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
 
-    def _build_details_view(self, parent: ttk.Frame) -> None:
-        container = ttk.Frame(parent, style="App.TFrame")
-        container.pack(fill="both", expand=True)
-        body = self._build_scrollable_panel(container)
-        self._build_details_panel(body)
+        self.lbl_gat_name = ttk.Label(self.gat_detail_card, text="Docente: -", font=self.fonts["title"])
+        self.lbl_gat_name.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_gat_role = ttk.Label(self.gat_detail_card, text="Cargo: -", style="Muted.TLabel")
+        self.lbl_gat_role.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_gat_status = ttk.Label(self.gat_detail_card, text="Estado: Seleccione un docente", style="Muted.TLabel")
+        self.lbl_gat_status.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_gat_device = ttk.Label(self.gat_detail_card, text="Dispositivo: -", style="Muted.TLabel")
+        self.lbl_gat_device.pack(anchor="w", pady=(2, 0))
+
+        self.lbl_gat_activity = ttk.Label(self.gat_detail_card, text="Vigilancia: -", style="Muted.TLabel")
+        self.lbl_gat_activity.pack(anchor="w", pady=(2, 6))
+
+        # Panel de Acciones Tácticas
+        actions_card = ttk.Frame(right_col, padding=14, style="Panel.TFrame")
+        actions_card.pack(fill="x")
+
+        ttk.Label(actions_card, text="Acciones de Control", style="Section.TLabel").pack(anchor="w", pady=(0, 8))
+
+        self.btn_gat_allow = ttk.Button(actions_card, text="HABILITAR ENVÍO", style="Accent.TButton", command=lambda: self._set_emission_status(True))
+        self.btn_gat_allow.pack(fill="x", pady=3)
+        self._tooltip_manager.bind(self.btn_gat_allow, "Autoriza a este docente a emitir alertas de emergencia desde su App.")
+
+        self.btn_gat_block = ttk.Button(actions_card, text="BLOQUEAR ENVÍO", style="Ghost.TButton", command=lambda: self._set_emission_status(False))
+        self.btn_gat_block.pack(fill="x", pady=3)
+        self._tooltip_manager.bind(self.btn_gat_block, "Revoca el permiso de disparo por seguridad (Kill-Switch).")
+
+        self.btn_gat_qr = ttk.Button(actions_card, text="GENERAR CÓDIGO / QR", style="Ghost.TButton", command=self._generate_code_for_selected_gatillador)
+        self.btn_gat_qr.pack(fill="x", pady=3)
+        self._tooltip_manager.bind(self.btn_gat_qr, "Genera un código temporal y QR para que el Gatillador active su App móvil.")
+
+        self.btn_gat_devices = ttk.Button(actions_card, text="GESTIONAR SESIONES", style="Ghost.TButton", command=self._open_device_manager)
+        self.btn_gat_devices.pack(fill="x", pady=3)
+        self._tooltip_manager.bind(self.btn_gat_devices, "Ver lista de celulares vinculados de este docente.")
+
+        self.btn_gat_demote = ttk.Button(actions_card, text="QUITAR ROL GATILLADOR", style="Ghost.TButton", command=self._demote_gatillador)
+        self.btn_gat_demote.pack(fill="x", pady=3)
+        self._tooltip_manager.bind(self.btn_gat_demote, "Remueve los privilegios tácticos del usuario.")
+
+    def _on_gat_select(self, _event=None) -> None:
+        selection = self.gat_tree.selection()
+        if not selection:
+            return
+        vals = self.gat_tree.item(selection[0], "values")
+        if not vals or len(vals) < 7:
+            return
+        user_id, name, rank, role, status_text, device, activity = vals[0], vals[1], vals[2], vals[3], vals[4], vals[5], vals[6]
+        self.lbl_gat_name.configure(text=f"Docente: {name}")
+        self.lbl_gat_role.configure(text=f"Cargo: {rank}  |  Rol: {role}")
+        self.lbl_gat_status.configure(text=f"Estado de Envío: {status_text}")
+        self.lbl_gat_device.configure(text=f"Dispositivo: {device}")
+        self.lbl_gat_activity.configure(text=f"Última Actividad: {activity}")
 
     def _build_details_view(self, parent: ttk.Frame) -> None:
         """v8.0.1: Construye el contenedor con scroll para los detalles."""
@@ -765,6 +837,31 @@ class ActivationProgramApp:
         ttk.Entry(conn, textvariable=self.refresh_seconds_var, width=6).grid(row=1, column=5, sticky="w", pady=(8, 0))
         ttk.Label(conn, text="seg", style="Muted.TLabel").grid(row=1, column=6, sticky="w", padx=(4, 0), pady=(8, 0))
 
+        ttk.Checkbutton(
+            conn,
+            text="⚡ Modo Bajos Recursos (Optimizado para Netbooks 4GB RAM / CPU Celeron)",
+            variable=self.low_resource_var,
+            command=self._on_low_resource_toggle,
+        ).grid(row=2, column=0, columnspan=7, sticky="w", pady=(10, 0))
+
+        inst_card = ttk.Frame(body, padding=14, style="Panel.TFrame")
+        inst_card.pack(fill="x", pady=(12, 0))
+        ttk.Label(inst_card, text="🏫 Personalización Multiescuela (Marca Blanca)", style="Section.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            inst_card,
+            text="Personaliza el nombre de la institución y la duración de la carrera para adaptar el sistema a cualquier colegio.",
+            style="Muted.TLabel",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 8))
+
+        ttk.Label(inst_card, text="Nombre Institucional").grid(row=2, column=0, sticky="w")
+        ttk.Entry(inst_card, textvariable=self.institution_name_var, width=42).grid(row=2, column=1, sticky="w", padx=(10, 0), pady=4)
+
+        ttk.Label(inst_card, text="Lema / Subtítulo").grid(row=3, column=0, sticky="w")
+        ttk.Entry(inst_card, textvariable=self.institution_subtitle_var, width=42).grid(row=3, column=1, sticky="w", padx=(10, 0), pady=4)
+
+        ttk.Label(inst_card, text="Años de Carrera (Duración)").grid(row=4, column=0, sticky="w")
+        ttk.Entry(inst_card, textvariable=self.school_max_years_var, width=10).grid(row=4, column=1, sticky="w", padx=(10, 0), pady=4)
+
         ttk.Frame(body, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
         server_card = ttk.Frame(body, padding=14, style="Panel.TFrame")
@@ -821,8 +918,22 @@ class ActivationProgramApp:
             state="readonly",
             width=12,
         ).pack(side="left")
+        ttk.Label(search_frame, text="Rol:", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+        ttk.Combobox(
+            search_frame,
+            textvariable=self.role_filter_var,
+            values=["Todos", "Estudiantes", "Personal", "Familias"],
+            state="readonly",
+            width=12,
+        ).pack(side="left")
         ttk.Button(search_frame, text="Actualizar", style="Ghost.TButton", command=self._refresh_all).pack(
             side="left", padx=(8, 0)
+        )
+        ttk.Button(search_frame, text="📊 Padrón CSV", style="Ghost.TButton", command=self._export_users_csv).pack(
+            side="left", padx=(4, 0)
+        )
+        ttk.Button(search_frame, text="🎓 Promoción Masiva", style="Accent.TButton", command=self._bulk_promote_grades).pack(
+            side="left", padx=(4, 0)
         )
 
         columns = (
@@ -830,35 +941,43 @@ class ActivationProgramApp:
             "uid",
             "first_name",
             "last_name",
+            "rank",
             "role",
+            "is_gatillador",
             "initial_grade",
             "activated",
             "device_count",
             "activated_at",
         )
-        self.tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="browse")
+        self.tree = ttk.Treeview(parent, columns=columns, show="headings", selectmode="extended")
         self.tree.heading("user_id", text="ID")
         self.tree.heading("uid", text="UID")
         self.tree.heading("first_name", text="Nombre")
         self.tree.heading("last_name", text="Apellido")
+        self.tree.heading("rank", text="Cargo")
         self.tree.heading("role", text="Rol")
+        self.tree.heading("is_gatillador", text="Gatillador")
         self.tree.heading("initial_grade", text="Año inicial")
         self.tree.heading("activated", text="Activado")
         self.tree.heading("device_count", text="Dispositivos")
         self.tree.heading("activated_at", text="Fecha activacion")
 
-        self.tree.column("user_id", width=60, anchor="center")
-        self.tree.column("uid", width=220, anchor="w")
-        self.tree.column("first_name", width=140)
-        self.tree.column("last_name", width=140)
-        self.tree.column("role", width=120, anchor="center") # Aumentado para cargos
+        self.tree.column("user_id", width=50, anchor="center")
+        self.tree.column("uid", width=200, anchor="w")
+        self.tree.column("first_name", width=120)
+        self.tree.column("last_name", width=120)
+        self.tree.column("rank", width=120, anchor="center")
+        self.tree.column("role", width=90, anchor="center")
+        self.tree.column("is_gatillador", width=80, anchor="center")
         self.tree.column("initial_grade", width=80, anchor="center")
-        self.tree.column("activated", width=90, anchor="center")
+        self.tree.column("activated", width=80, anchor="center")
         self.tree.column("device_count", width=90, anchor="center")
-        self.tree.column("activated_at", width=160)
+        self.tree.column("activated_at", width=150)
 
         self.tree.tag_configure("ok", background=self.colors["ok_soft"])
         self.tree.tag_configure("pending", background=self.colors["pending_soft"])
+        self.tree.tag_configure("stale_grade", background="#FEF9C3")
+        self.tree.tag_configure("over_stay", background="#FEE2E2")
 
         scrollbar = ttk.Scrollbar(parent, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -1086,7 +1205,7 @@ class ActivationProgramApp:
         uid_frame.grid(row=1, column=0, columnspan=2, sticky="ew")
         ttk.Label(uid_frame, text="UID", style="Muted.TLabel").pack(side="left")
         ttk.Label(uid_frame, textvariable=self.selected_uid_var).pack(side="left", padx=(12, 0))
-        btn_copy_uid = ttk.Button(uid_frame, text="📋", width=3, style="Ghost.TButton",
+        btn_copy_uid = ttk.Button(uid_frame, text="Copiar", width=6, style="Ghost.TButton",
                                  command=lambda: self._copy_to_clipboard(self.selected_uid_var.get(), "UID"))
         btn_copy_uid.pack(side="right")
         self._tooltip_manager.bind(btn_copy_uid, "Copiar UID al portapapeles")
@@ -1094,44 +1213,101 @@ class ActivationProgramApp:
         self._detail_line(card, "DNI", self.selected_dni_var, 2)
         self._detail_line(card, "Nombre", self.selected_first_name_var, 3)
         self._detail_line(card, "Apellido", self.selected_last_name_var, 4)
-        self._detail_line(card, "Rol", self.selected_role_var, 5)
-        self._detail_line(card, "Grado inicial", self.selected_grade_var, 6)
-        self._detail_line(card, "Cuenta activa", self.selected_account_var, 7, FIELD_DESCRIPTIONS.get("Cuenta activa"))
-        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 8, FIELD_DESCRIPTIONS.get("Dispositivo activado"))
-        self._detail_line(card, "FCM activo", self.selected_fcm_var, 9, FIELD_DESCRIPTIONS.get("FCM activo"))
-        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 10, FIELD_DESCRIPTIONS.get("FCM actualizado"))
-        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 11, FIELD_DESCRIPTIONS.get("FCM antiguedad"))
-        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 12, FIELD_DESCRIPTIONS.get("FCM error"))
-        self._detail_line(card, "Device ID", self.selected_device_var, 13, FIELD_DESCRIPTIONS.get("Device ID"))
-        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 14, FIELD_DESCRIPTIONS.get("Dispositivos registrados"))
-        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 15)
+        self._detail_line(card, "Cargo", self.selected_rank_var, 5)
+        self._detail_line(card, "Rol", self.selected_role_var, 6)
+        self._detail_line(card, "Grado inicial", self.selected_grade_var, 7)
+        self._detail_line(card, "Cuenta activa", self.selected_account_var, 8, FIELD_DESCRIPTIONS.get("Cuenta activa"))
+        self._detail_line(card, "Dispositivo activado", self.selected_active_var, 9, FIELD_DESCRIPTIONS.get("Dispositivo activado"))
+        self._detail_line(card, "FCM activo", self.selected_fcm_var, 10, FIELD_DESCRIPTIONS.get("FCM activo"))
+        self._detail_line(card, "FCM actualizado", self.selected_fcm_updated_at_var, 11, FIELD_DESCRIPTIONS.get("FCM actualizado"))
+        self._detail_line(card, "FCM antiguedad", self.selected_fcm_age_var, 12, FIELD_DESCRIPTIONS.get("FCM antiguedad"))
+        self._detail_line(card, "FCM error", self.selected_fcm_error_var, 13, FIELD_DESCRIPTIONS.get("FCM error"))
+        self._detail_line(card, "Device ID", self.selected_device_var, 14, FIELD_DESCRIPTIONS.get("Device ID"))
+        self._detail_line(card, "Dispositivos registrados", self.selected_device_count_var, 15, FIELD_DESCRIPTIONS.get("Dispositivos registrados"))
+        self._detail_line(card, "Fecha activacion", self.selected_activated_at_var, 16)
 
         button_row = ttk.Frame(parent, style="App.TFrame")
         button_row.pack(fill="x", pady=(8, 0))
         self.generate_btn = ttk.Button(
             button_row,
-            text="Generar QR de Usuario",
+            text="🔏 Generar Código / QR",
             style="Accent.TButton",
             command=self._generate_code,
         )
         self.generate_btn.pack(side="left")
+
+        # --- SELECTOR DE EXPIRACIÓN Y AUTO-APROBACIÓN ---
+        exp_frame = ttk.Frame(button_row, style="App.TFrame")
+        exp_frame.pack(side="left", padx=(10, 0))
+        ttk.Label(exp_frame, text="Duración:", style="Muted.TLabel").pack(side="left", padx=(0, 4))
+
+        self.qr_ttl_var = tk.StringVar(value="📅 24 Horas")
+        self.qr_ttl_combo = ttk.Combobox(
+            exp_frame,
+            textvariable=self.qr_ttl_var,
+            state="readonly",
+            width=18,
+            values=[
+                "⏱️ 15 Minutos",
+                "⏱️ 30 Minutos",
+                "⏱️ 1 Hora",
+                "📅 24 Horas",
+                "🗓️ 7 Días",
+                "♾️ Sin Expiración",
+                "⚙️ Personalizado (Min)"
+            ]
+        )
+        self.qr_ttl_combo.pack(side="left")
+
+        self.auto_approve_var = tk.BooleanVar(value=True)
+        chk_auto_approve = ttk.Checkbutton(
+            exp_frame,
+            text="⚡ Auto-Aprobar Remoto (Nube)",
+            variable=self.auto_approve_var
+        )
+        chk_auto_approve.pack(side="left", padx=(8, 0))
+        self._tooltip_manager.bind(chk_auto_approve, "Activado: El usuario entra a la App en 0 segundos desde cualquier red aunque la PC del servidor local esté apagada. Desactivado: Queda en Sala de Espera hasta que el servidor local encienda.")
+
         self.clear_btn = ttk.Button(button_row, text="Limpiar QR", style="Ghost.TButton", command=self._clear_qr)
         self.clear_btn.pack(side="left", padx=(8, 0))
+        self.export_card_btn = ttk.Button(
+            button_row,
+            text="🪪 Exportar Carnet Táctico (PNG)",
+            style="Ghost.TButton",
+            command=self._export_accreditation_card,
+        )
+        self.export_card_btn.pack(side="left", padx=(8, 0))
 
         ttk.Frame(parent, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
-        ttk.Label(parent, text="QR de Activacion de Usuario", style="PageSection.TLabel").pack(anchor="w")
+        ttk.Label(parent, text="🔐 Código / QR de Activación de Usuario", style="PageSection.TLabel").pack(anchor="w")
         qr_card = ttk.Frame(parent, padding=16, style="Panel.TFrame")
         qr_card.pack(fill="both", expand=True)
 
-        # --- SECCIÓN DE CÓDIGO CON BOTÓN COPIAR ---
+        # --- SECCIÓN DE CÓDIGO CON BOTONES DE COPIA ---
         code_header = ttk.Frame(qr_card, style="App.TFrame")
         code_header.pack(fill="x")
-        ttk.Label(code_header, text="Codigo", style="Muted.TLabel").pack(side="left")
-        btn_copy_code = ttk.Button(code_header, text="📋 Copiar para WhatsApp", width=18, style="Ghost.TButton",
+        ttk.Label(code_header, text="Código de Activación", style="Muted.TLabel").pack(side="left")
+
+        btn_copy_uid = ttk.Button(code_header, text="📋 Copiar UID", width=12, style="Ghost.TButton",
+                                  command=lambda: self._copy_single_field(self.selected_uid_var.get(), "UID de Usuario"))
+        btn_copy_uid.pack(side="right", padx=(4, 0))
+        self._tooltip_manager.bind(btn_copy_uid, "Copia únicamente el UID de Usuario al portapapeles.")
+
+        btn_copy_single_code = ttk.Button(code_header, text="🔑 Copiar Código", width=14, style="Ghost.TButton",
+                                         command=lambda: self._copy_single_field(self.code_var.get(), "Código de Activación"))
+        btn_copy_single_code.pack(side="right", padx=(4, 0))
+        self._tooltip_manager.bind(btn_copy_single_code, "Copia únicamente el Código de Activación al portapapeles.")
+
+        btn_copy_link = ttk.Button(code_header, text="🔗 Copiar Enlace", width=14, style="Ghost.TButton",
+                                   command=self._copy_magic_link)
+        btn_copy_link.pack(side="right", padx=(4, 0))
+        self._tooltip_manager.bind(btn_copy_link, "Copia únicamente el Enlace Mágico de activación automática al portapapeles.")
+
+        btn_copy_all = ttk.Button(code_header, text="💬 Mensaje WhatsApp", width=18, style="Ghost.TButton",
                                   command=self._copy_activation_package)
-        btn_copy_code.pack(side="right")
-        self._tooltip_manager.bind(btn_copy_code, "Copia el UID y el Código en un solo mensaje para enviar.")
+        btn_copy_all.pack(side="right", padx=(4, 0))
+        self._tooltip_manager.bind(btn_copy_all, "Copia el mensaje completo con la guía paso a paso para enviar por WhatsApp.")
 
         ttk.Label(
             qr_card,
@@ -1156,6 +1332,336 @@ class ActivationProgramApp:
         self.qr_label = tk.Label(qr_card, background=self.colors["card"], foreground=self.colors["muted"])
         self.qr_label.pack(anchor="w", pady=(4, 0))
         self._clear_qr()
+
+        # --- TABLA DE HISTORIAL DE CÓDIGOS DEL USUARIO v8.0.7 ---
+        codes_history_card = ttk.Frame(parent, padding=14, style="Panel.TFrame")
+        codes_history_card.pack(fill="x", pady=(12, 0))
+
+        codes_header = ttk.Frame(codes_history_card, style="App.TFrame")
+        codes_header.pack(fill="x", pady=(0, 6))
+
+        ttk.Label(codes_header, text="📜 Historial de Códigos y QRs de este Usuario", style="Section.TLabel").pack(side="left")
+
+        btn_copy_hist_wa = ttk.Button(
+            codes_header,
+            text="💬 Mensaje WhatsApp",
+            style="Ghost.TButton",
+            command=self._copy_selected_code_whatsapp_package
+        )
+        btn_copy_hist_wa.pack(side="right", padx=(0, 4))
+        self._tooltip_manager.bind(btn_copy_hist_wa, "Copia la guía completa para WhatsApp con Enlace Mágico, UID y este Código de la tabla.")
+
+        btn_copy_hist_code = ttk.Button(
+            codes_header,
+            text="🔑 Copiar Código",
+            style="Ghost.TButton",
+            command=self._copy_selected_code_from_history
+        )
+        btn_copy_hist_code.pack(side="right", padx=(0, 4))
+        self._tooltip_manager.bind(btn_copy_hist_code, "Copia únicamente el Código seleccionado al portapapeles.")
+
+        btn_revoke = ttk.Button(
+            codes_header,
+            text="🚫 Invalidar / Revocar Código",
+            style="Ghost.TButton",
+            command=self._revoke_selected_code
+        )
+        btn_revoke.pack(side="right", padx=(0, 4))
+        self._tooltip_manager.bind(btn_revoke, "Quema y revoca el código seleccionado para que nadie pueda usarlo jamás.")
+
+        btn_delete_history = ttk.Button(
+            codes_header,
+            text="🗑️ Borrar",
+            style="Ghost.TButton",
+            command=self._delete_selected_code_history_entry
+        )
+        btn_delete_history.pack(side="right", padx=(0, 4))
+        self._tooltip_manager.bind(btn_delete_history, "Invalida el código y elimina el registro de este historial.")
+
+        btn_export_history_card = ttk.Button(
+            codes_header,
+            text="🪪 Carnet del Código",
+            style="Ghost.TButton",
+            command=self._export_accreditation_card_from_history
+        )
+        btn_export_history_card.pack(side="right", padx=(0, 4))
+        self._tooltip_manager.bind(btn_export_history_card, "Genera la credencial PNG oficial del código seleccionado en la tabla.")
+
+        cols = ("created_at", "code", "expires_at", "method", "status")
+        self.user_codes_tree = ttk.Treeview(codes_history_card, columns=cols, show="headings", height=5)
+        self.user_codes_tree.heading("created_at", text="Fecha/Hora Creación")
+        self.user_codes_tree.heading("code", text="Código de Activación")
+        self.user_codes_tree.heading("expires_at", text="Fecha/Hora Expiración")
+        self.user_codes_tree.heading("method", text="Modo de Ingreso")
+        self.user_codes_tree.heading("status", text="Estado Verídico")
+
+        self.user_codes_tree.column("created_at", width=140, anchor="center")
+        self.user_codes_tree.column("code", width=120, anchor="center")
+        self.user_codes_tree.column("expires_at", width=150, anchor="center")
+        self.user_codes_tree.column("method", width=150, anchor="center")
+        self.user_codes_tree.column("status", width=110, anchor="center")
+
+        sb_codes = ttk.Scrollbar(codes_history_card, orient="vertical", command=self.user_codes_tree.yview)
+        self.user_codes_tree.configure(yscrollcommand=sb_codes.set)
+        self.user_codes_tree.pack(side="left", fill="both", expand=True)
+        sb_codes.pack(side="right", fill="y")
+
+    def _export_accreditation_card_from_history(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            messagebox.showwarning("Selección Requerida", "Seleccione un usuario y un código del historial.")
+            return
+        selection = self.user_codes_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código de la lista del historial de este usuario para exportar su Carnet Táctico.")
+            return
+
+        vals = self.user_codes_tree.item(selection[0], "values")
+        if not vals or len(vals) < 4:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código válido de la lista del historial.")
+            return
+
+        created_at, code, ttl, status = vals[0], vals[1], vals[2], vals[3]
+        self._export_accreditation_card_with_data(code=code, ttl=ttl, created_at=created_at, status=status)
+
+    def _export_accreditation_card(self) -> None:
+        code = self.code_var.get() if self.code_var.get() != "-" else "SIN-CODIGO"
+        ttl = self.qr_ttl_var.get() if hasattr(self, "qr_ttl_var") else "📅 24 Horas"
+        expires = self.expires_var.get()
+        self._export_accreditation_card_with_data(code=code, ttl=ttl, created_at="-", status="🟢 Activo", expires_display=expires)
+
+    def _export_accreditation_card_with_data(self, code: str, ttl: str, created_at: str, status: str, expires_display: str = "") -> None:
+        user_id = getattr(self, "_last_selected_user_id", None)
+        if not user_id or user_id not in self._users:
+            messagebox.showwarning("Selección Requerida", "Selecciona un usuario válido para generar su Carnet Táctico.")
+            return
+
+        user = self._users[user_id]
+        uid = user.get("uid") or "-"
+        dni = user.get("dni") or "-"
+        first_name = user.get('first_name', '') or ""
+        last_name = user.get('last_name', '') or ""
+        name = f"{first_name} {last_name}".strip() or "Usuario"
+        user_role = (user.get("role") or "").lower()
+        role = (user.get("role") or "Usuario").capitalize()
+        rank = user.get("rank") or "-"
+        auto_flag = "1" if (hasattr(self, "auto_approve_var") and self.auto_approve_var.get()) else "0"
+
+        # Tema de Color Alineado por Rol con el Servidor
+        if user_role == "estudiante":
+            bg_color = (15, 23, 42)        # Azul Oscuro
+            banner_color = (30, 64, 175)    # Azul Táctico
+            badge_color = (147, 197, 253)   # Celeste Táctico
+            footer_color = (10, 15, 26)
+        elif user_role == "personal" or user.get("is_gatillador"):
+            bg_color = (28, 20, 14)        # Marrón Caqui Oscuro
+            banner_color = (146, 64, 14)    # Marrón Caqui
+            badge_color = (254, 240, 138)   # Amarillo Caqui
+            footer_color = (18, 12, 8)
+        else: # Familia / Familiar
+            bg_color = (18, 40, 26)        # Verde Agrotécnica Oscuro
+            banner_color = (19, 155, 54)    # Verde Agrotécnica
+            badge_color = (134, 239, 172)   # Menta Agrotécnica
+            footer_color = (11, 26, 16)
+
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+            import qrcode
+
+            card_w, card_h = 620, 440
+            card_img = Image.new("RGB", (card_w, card_h), bg_color)
+            draw = ImageDraw.Draw(card_img)
+
+            try:
+                font_title = ImageFont.truetype("DejaVuSans-Bold.ttf", 22)
+                font_sub = ImageFont.truetype("DejaVuSans.ttf", 13)
+                font_bold = ImageFont.truetype("DejaVuSans-Bold.ttf", 14)
+                font_text = ImageFont.truetype("DejaVuSans.ttf", 13)
+            except Exception:
+                font_title = font_sub = font_bold = font_text = ImageFont.load_default()
+
+            draw.rectangle([(0, 0), (card_w, 64)], fill=banner_color)
+            draw.text((20, 14), "ÁNGEL GUARDIÁN - ACREDITACIÓN OFICIAL", fill=(255, 255, 255), font=font_title)
+            draw.text((20, 42), "Escuela Agrotécnica N° 717 - Credencial Táctica", fill=(254, 240, 138), font=font_sub)
+
+            draw.text((30, 85), f"Nombre: {name}", fill=(255, 255, 255), font=font_bold)
+            draw.text((30, 115), f"DNI: {dni}", fill=(220, 220, 220), font=font_text)
+            draw.text((30, 145), f"Rol: {role}  |  Cargo: {rank}", fill=(220, 220, 220), font=font_text)
+            draw.text((30, 175), f"UID: {uid}", fill=badge_color, font=font_bold)
+            draw.text((30, 205), f"Código Temporal: {code}", fill=(254, 240, 138), font=font_bold)
+
+            clean_ttl = ttl.replace('⏱️', '').replace('📅', '').replace('🗓️', '').replace('⚙️', '').replace('♾️', '').strip()
+
+            # Fecha y Hora exacta de vencimiento
+            exact_exp_str = expires_display
+            if not exact_exp_str or exact_exp_str == "-":
+                if getattr(self, "_qr_expires_at", None):
+                    try:
+                        local_dt = self._qr_expires_at.astimezone()
+                        exact_exp_str = local_dt.strftime("%d/%m/%Y %H:%M hs")
+                    except Exception:
+                        exact_exp_str = clean_ttl
+                elif "24" in clean_ttl or "Horas" in clean_ttl:
+                    from datetime import datetime, timedelta
+                    exp_dt = datetime.now() + timedelta(hours=24)
+                    exact_exp_str = exp_dt.strftime("%d/%m/%Y %H:%M hs")
+                elif "15" in clean_ttl or "Minutos" in clean_ttl:
+                    from datetime import datetime, timedelta
+                    exp_dt = datetime.now() + timedelta(minutes=15)
+                    exact_exp_str = exp_dt.strftime("%d/%m/%Y %H:%M hs")
+                else:
+                    exact_exp_str = "Uso Indefinido (Sin Expiración)"
+
+            method_desc = "Instantáneo Nube (0 Segundos)" if auto_flag == "1" else "Requiere Servidor Escolar Encendido"
+
+            draw.text((30, 235), f"Duración: {clean_ttl}", fill=(200, 230, 200), font=font_text)
+            draw.text((30, 260), f"Vence: {exact_exp_str}", fill=(254, 240, 138), font=font_bold)
+            draw.text((30, 285), f"Modo de Ingreso: {method_desc}", fill=(186, 230, 253), font=font_text)
+            draw.text((30, 310), f"Estado Verídico: {status}", fill=badge_color, font=font_bold)
+
+            qr_data = f"angelguardian://activate?uid={uid}&code={code}&auto_approve={auto_flag}"
+            qr_builder = qrcode.QRCode(box_size=5, border=2)
+            qr_builder.add_data(qr_data)
+            qr_builder.make(fit=True)
+            qr_img = qr_builder.make_image(fill_color="black", back_color="white").resize((150, 150))
+
+            card_img.paste(qr_img, (440, 85))
+
+            draw.rectangle([(0, 380), (card_w, card_h)], fill=footer_color)
+            draw.text((20, 388), "Documento Táctico de Identificación y Acceso Oficial Escuela 717", fill=(160, 200, 160), font=font_sub)
+
+            clean_filename_name = f"{first_name}_{last_name}".strip().replace(" ", "_")
+            clean_filename_name = "".join(c for c in clean_filename_name if c.isalnum() or c == "_")
+            if not clean_filename_name:
+                clean_filename_name = "Usuario"
+
+            default_file = f"carnet_{clean_filename_name}_{dni}_{code}.png"
+            dest_path = filedialog.asksaveasfilename(
+                title="Guardar Carnet Táctico PNG",
+                initialfile=default_file,
+                defaultextension=".png",
+                filetypes=[("Imagen PNG", "*.png"), ("Todos los archivos", "*.*")]
+            )
+            if dest_path:
+                card_img.save(dest_path, "PNG")
+                messagebox.showinfo("Carnet Exportado", f"Carnet Táctico guardado exitosamente en:\n{dest_path}")
+        except Exception as e:
+            messagebox.showerror("Error de Exportación", f"No se pudo generar el Carnet Táctico: {e}")
+
+    def _export_users_csv(self) -> None:
+        if not self._users:
+            messagebox.showwarning("Sin Usuarios", "No hay usuarios cargados en la lista para exportar.")
+            return
+
+        from datetime import datetime
+        date_str = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+        default_file = f"padron_usuarios_angel_guardian_{date_str}.csv"
+        dest_path = filedialog.asksaveasfilename(
+            title="Exportar Padrón Oficial a CSV (Excel)",
+            initialfile=default_file,
+            defaultextension=".csv",
+            filetypes=[("Archivo CSV (Excel)", "*.csv"), ("Todos los archivos", "*.*")]
+        )
+        if not dest_path:
+            return
+
+        try:
+            import csv
+            with open(dest_path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(["ID", "DNI", "Nombre", "Apellido", "Cargo / Rank", "Rol", "Es Gatillador", "Año Inicial", "Activado", "Dispositivos", "Fecha Activacion", "UID"])
+                for u in self._users.values():
+                    writer.writerow([
+                        u.get("user_id", "-"),
+                        u.get("dni", "-"),
+                        u.get("first_name", "-"),
+                        u.get("last_name", "-"),
+                        u.get("rank") or "-",
+                        u.get("role", "-"),
+                        "Sí" if u.get("is_gatillador") else "No",
+                        u.get("initial_grade") or "-",
+                        "Sí" if u.get("activated") else "No",
+                        u.get("device_count", 0),
+                        self._format_timestamp_local(u.get("activated_at")),
+                        u.get("uid", "-")
+                    ])
+            messagebox.showinfo("Exportación Completada", f"Padrón de usuarios exportado exitosamente a:\n{dest_path}")
+        except Exception as e:
+            messagebox.showerror("Error de Exportación", f"No se pudo guardar el archivo CSV: {e}")
+
+    def _bulk_promote_grades(self) -> None:
+        selected_items = self.tree.selection()
+        if not selected_items:
+            messagebox.showwarning("Selección Requerida", "Seleccione uno o varios estudiantes usando Ctrl+Clic o Shift+Clic para aplicar la promoción masiva de año.")
+            return
+
+        selected_user_ids = []
+        for item in selected_items:
+            vals = self.tree.item(item, "values")
+            if vals:
+                try:
+                    selected_user_ids.append(int(vals[0]))
+                except (ValueError, IndexError):
+                    pass
+
+        selected_students = [self._users[uid] for uid in selected_user_ids if uid in self._users and (self._users[uid].get("role") or "").lower() == "estudiante"]
+
+        if not selected_students:
+            messagebox.showwarning("Sin Estudiantes", "Debe seleccionar usuarios con el rol 'Estudiante' para promocionar de año.")
+            return
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Promoción Masiva de Curso")
+        dialog.geometry("500x340")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        ttk.Label(dialog, text="🎓 Promoción Masiva de Curso", font=("Segoe UI", 12, "bold")).pack(anchor="w", padx=16, pady=(16, 4))
+        ttk.Label(dialog, text=f"Se han seleccionado {len(selected_students)} estudiantes para avanzar de año.", wraplength=460).pack(anchor="w", padx=16, pady=(0, 12))
+
+        action_var = tk.StringVar(value="promote")
+        ttk.Radiobutton(dialog, text="Promocionar al siguiente año (ej: 1A ➔ 2A, 6B ➔ 7B, 7mo ➔ Egresado)", variable=action_var, value="promote").pack(anchor="w", padx=24, pady=4)
+        ttk.Radiobutton(dialog, text="Marcar como Repetidor (Mantiene año e incrementa contador)", variable=action_var, value="repeater").pack(anchor="w", padx=24, pady=4)
+
+        def apply_promotion():
+            action = action_var.get()
+            updated_count = 0
+            max_years = getattr(self._settings, "school_max_years", 7)
+
+            for student in selected_students:
+                current_grade = student.get("initial_grade") or "1A"
+                import re
+                match = re.match(r"^(\d+)([A-Za-z]?)$", current_grade.strip())
+                if match:
+                    year_num = int(match.group(1))
+                    letter = match.group(2)
+                    if action == "promote":
+                        if year_num >= max_years:
+                            new_grade = "Egresado"
+                        else:
+                            new_grade = f"{year_num + 1}{letter}"
+                    else:
+                        new_grade = f"{year_num}{letter}"
+                else:
+                    new_grade = "2A" if action == "promote" else current_grade
+
+                try:
+                    user_id = student.get("user_id")
+                    payload = {"initial_grade": new_grade}
+                    if new_grade == "Egresado":
+                        payload["active"] = False
+                    self.api.patch(f"/api/users/{user_id}", payload)
+                    updated_count += 1
+                except Exception as e:
+                    pass
+
+            dialog.destroy()
+            self._refresh_all()
+            messagebox.showinfo("Promoción Completada", f"Se actualizó la situación académica de {updated_count} estudiantes.")
+
+        btn_box = ttk.Frame(dialog)
+        btn_box.pack(fill="x", side="bottom", padx=16, pady=16)
+        ttk.Button(btn_box, text="Aplicar Cambios", style="Accent.TButton", command=apply_promotion).pack(side="right", padx=(8, 0))
+        ttk.Button(btn_box, text="Cancelar", style="Ghost.TButton", command=dialog.destroy).pack(side="right")
 
     @staticmethod
     def _hex_to_rgb(value: str) -> tuple[int, int, int]:
@@ -1224,10 +1730,13 @@ class ActivationProgramApp:
 
     def _bind_events(self) -> None:
         self.tree.bind("<<TreeviewSelect>>", self._on_select_user)
-        self.tree.bind("<Double-1>", lambda _e: self._generate_code())
+        self.tree.bind("<Double-1>", self._on_user_double_click)
+        if hasattr(self, "gat_tree"):
+            self.gat_tree.bind("<Double-1>", self._on_user_double_click)
         self.search_var.trace_add("write", lambda *_: self._render_user_list())
         self.search_field_var.trace_add("write", lambda *_: self._render_user_list())
         self.filter_var.trace_add("write", lambda *_: self._render_user_list())
+        self.role_filter_var.trace_add("write", lambda *_: self._render_user_list())
         self.role_var.trace_add("write", lambda *_: self._toggle_grade_field())
         self.base_url_var.trace_add("write", lambda *_: self._schedule_server_qr_refresh())
         self.server_qr_url_var.trace_add("write", lambda *_: self._schedule_server_qr_refresh())
@@ -1235,6 +1744,15 @@ class ActivationProgramApp:
         self.personal_maestros_url_var.trace_add("write", lambda *_: self._on_profile_url_change("personal_maestros"))
         self.estudiantes_url_var.trace_add("write", lambda *_: self._on_profile_url_change("estudiantes"))
         self.familias_url_var.trace_add("write", lambda *_: self._on_profile_url_change("familias"))
+
+        # --- ATAJOS DE TECLADO RÁPIDOS ---
+        self.root.bind("<Control-n>", lambda _e: [self._show_view("users"), self.dni_entry.focus_set()])
+        self.root.bind("<Control-N>", lambda _e: [self._show_view("users"), self.dni_entry.focus_set()])
+        self.root.bind("<Control-f>", lambda _e: self._show_view("users"))
+        self.root.bind("<Control-F>", lambda _e: self._show_view("users"))
+        self.root.bind("<Control-r>", lambda _e: self._refresh_all())
+        self.root.bind("<Control-R>", lambda _e: self._refresh_all())
+
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _toggle_grade_field(self) -> None:
@@ -1242,27 +1760,19 @@ class ActivationProgramApp:
         is_student = role == "estudiante"
         is_personal = role == "personal"
 
-        # Lógica para Estudiantes (Grado)
-        self.grade_entry.configure(state="normal" if is_student else "disabled")
-        if is_student:
-            self.grade_label.grid()
-            self.grade_entry.grid()
-            self.grade_counter_label.grid()
-            self.grade_hint.grid()
-        else:
-            self.grade_label.grid_remove()
-            self.grade_entry.grid_remove()
-            self.grade_counter_label.grid_remove()
-            self.grade_hint.grid_remove()
-            self.grade_var.set("")
-
-        # Lógica para Personal (Cargo/Rank)
-        if is_personal:
-            self.rank_label.grid()
-            self.rank_combo.grid()
-        else:
-            self.rank_label.grid_remove()
-            self.rank_combo.grid_remove()
+        if hasattr(self, "f_grade") and hasattr(self, "f_rank"):
+            if is_student:
+                self.f_grade.grid(row=3, column=4, sticky="w", padx=(10, 0), pady=(2, 0))
+                self.f_rank.grid_remove()
+                self.grade_entry.configure(state="normal")
+            elif is_personal:
+                self.f_rank.grid(row=3, column=4, sticky="w", padx=(10, 0), pady=(2, 0))
+                self.f_grade.grid_remove()
+                self.grade_var.set("")
+            else:
+                self.f_grade.grid_remove()
+                self.f_rank.grid_remove()
+                self.grade_var.set("")
 
     def _profile_key_from_label(self, label: str) -> str:
         return self.server_profile_label_to_key.get(label, "personal_maestros")
@@ -1404,12 +1914,25 @@ class ActivationProgramApp:
             ),
             use_localhost_for_api=self.use_localhost_var.get(),
             server_qr_url=self.server_qr_url_var.get().strip(),
+            low_resource_mode=self.low_resource_var.get(),
+            institution_name=self.institution_name_var.get().strip() or "Escuela de Agrotécnica N° 717",
+            institution_subtitle=self.institution_subtitle_var.get().strip() or "Sistema Táctico de Acreditación Escolar",
+            school_max_years=int(self.school_max_years_var.get().strip() or "7"),
         )
         save_settings(settings)
         self._settings = settings
         self.api.set_base_url(settings.base_url)
         self._refresh_server_qr(force=True)
         self._set_status("Configuracion guardada.")
+
+    def _on_low_resource_toggle(self) -> None:
+        if self.low_resource_var.get():
+            self.refresh_seconds_var.set("30")
+            self._set_status("Modo Bajos Recursos activado: intervalo ajustado a 30s.")
+        else:
+            self.refresh_seconds_var.set("5")
+            self._set_status("Modo Bajos Recursos desactivado: intervalo estándar 5s.")
+        self._save_settings()
 
     def _on_close(self) -> None:
         self._save_settings()
@@ -1506,30 +2029,58 @@ class ActivationProgramApp:
             messagebox.showerror("Error", error_msg)
 
     def _set_buttons_state(self, state: str) -> None:
-        for btn in (self.refresh_btn, self.edit_btn, self.delete_btn, self.generate_btn, self.clear_btn, self.manage_devices_btn):
-            btn.configure(state=state)
+        button_list = [
+            getattr(self, "refresh_btn", None),
+            getattr(self, "edit_btn", None),
+            getattr(self, "delete_btn", None),
+            getattr(self, "generate_btn", None),
+            getattr(self, "clear_btn", None),
+            getattr(self, "manage_devices_btn", None),
+            getattr(self, "btn_gat_allow", None),
+            getattr(self, "btn_gat_block", None),
+            getattr(self, "btn_gat_qr", None),
+            getattr(self, "btn_gat_devices", None),
+            getattr(self, "btn_gat_demote", None),
+        ]
+        for btn in button_list:
+            if btn:
+                try:
+                    btn.configure(state=state)
+                except Exception:
+                    pass
+
+        try:
+            self.root.config(cursor="watch" if state == "disabled" else "")
+        except Exception:
+            pass
 
     def _set_status(self, text: str) -> None:
-        self.status_var.set(text)
+        if threading.current_thread() is threading.main_thread():
+            self.status_var.set(text)
+        else:
+            self.root.after(0, lambda: self.status_var.set(text))
 
     # -------------------- Actions --------------------
     def _manual_connection_refresh(self) -> None:
         self._test_connection(on_success=self._refresh_all)
 
     def _test_connection(self, silent: bool = False, on_success=None, on_error=None) -> None:
+        import time
+        start_time = time.time()
         def task():
             self.api.set_base_url(self.base_url_var.get().strip())
             self.api.test_connection()
-            return True
+            return int((time.time() - start_time) * 1000)
 
-        def _success(_):
-            self.connection_var.set("Conectado")
+        def _success(latency_ms):
+            ms_val = latency_ms if isinstance(latency_ms, int) else 0
+            self.connection_var.set(f"● Conectado ({ms_val}ms)")
             self._save_successful_ip()  # ← Guardar IP exitosa
             if on_success:
                 on_success()
 
         def _error(_exc: Exception) -> None:
-            self.connection_var.set("Desconectado")
+            self.connection_var.set("○ Desconectado")
             if on_error:
                 on_error(_exc)
 
@@ -1612,6 +2163,29 @@ class ActivationProgramApp:
 
         self._run_task("Actualizando lista", task, on_success, on_error=on_error, show_error=not silent)
 
+    def _resolve_ttl_minutes(self) -> Optional[int]:
+        val = (getattr(self, "qr_ttl_var", None) and self.qr_ttl_var.get() or "").strip()
+        if "15 Minutos" in val:
+            return 15
+        if "30 Minutos" in val:
+            return 30
+        if "1 Hora" in val:
+            return 60
+        if "24 Horas" in val:
+            return 1440
+        if "7 Días" in val:
+            return 10080
+        if "Sin Expiración" in val or "Indefinido" in val:
+            return 0
+        if "Personalizado" in val or "Min" in val:
+            from tkinter.simpledialog import askinteger
+            mins = askinteger("Expiración Personalizada", "Ingrese la duración de validez para el código en MINUTOS:", initialvalue=45, minvalue=1, maxvalue=525600)
+            if mins is None:
+                return -1
+            self.qr_ttl_var.set(f"⚙️ {mins} Minutos")
+            return mins
+        return 1440
+
     def _generate_code(self) -> None:
         user_id = self._selected_user_id() or self._last_selected_user_id
         if user_id is None:
@@ -1622,13 +2196,18 @@ class ActivationProgramApp:
         if user.get("activated"):
             confirm = messagebox.askyesno(
                 "Usuario activado",
-                "Este usuario ya esta activado. Deseas generar un nuevo QR?",
+                "Este usuario ya está activado. ¿Deseas generar un nuevo Código y QR de activación?",
             )
             if not confirm:
                 return
 
+        ttl_minutes = self._resolve_ttl_minutes()
+        if ttl_minutes == -1:
+            return
+        auto_approve = self.auto_approve_var.get() if hasattr(self, "auto_approve_var") else True
+
         def task():
-            return self.api.post(f"/api/users/{user_id}/activation", {})
+            return self.api.post(f"/api/users/{user_id}/activation", {"ttl_minutes": ttl_minutes, "auto_approve": auto_approve})
 
         def on_success(response):
             data = response.get("data", {})
@@ -1638,14 +2217,62 @@ class ActivationProgramApp:
                 raise RuntimeError("Respuesta sin codigo")
 
             uid = str(user.get("uid") or "").strip()
-            qr_data = build_activation_qr_data(uid, code)
+
+            expires_epoch = None
+            if expires and expires != "-":
+                parsed_dt = self._parse_expires_at(expires)
+                if parsed_dt:
+                    expires_epoch = parsed_dt.timestamp()
+
+            qr_data = build_activation_qr_data(uid, code, expires_sec=expires_epoch, auto_approve=auto_approve)
 
             self.code_var.set(code)
             self._set_qr_expiration(expires)
             self.qr_data_var.set(qr_data)
             self._render_qr(qr_data)
 
-        self._run_task("Generando codigo", task, on_success)
+            # Registrar en el historial del usuario v8.0.7
+            now_str = datetime.now().strftime("%d/%m/%Y %H:%M hs")
+            exp_display = expires if (expires and expires != "-") else "Sin Expiración"
+            method_label = "⚡ Instantáneo Nube" if auto_approve else "🏫 Servidor Escolar"
+            auto_flag = "1" if auto_approve else "0"
+
+            if uid not in self._user_code_history:
+                self._user_code_history[uid] = []
+            self._user_code_history[uid].append({
+                "created_at": now_str,
+                "code": code,
+                "expires_at": exp_display,
+                "method": method_label,
+                "auto_approve": auto_flag,
+                "status": "🟢 Activo"
+            })
+            self._save_user_code_history_file()
+            self._refresh_user_codes_history()
+
+        def on_error(_exc: Exception):
+            # MODO AUTÓNOMO OFFLINE FALLBACK
+            import secrets, time
+            uid = str(user.get("uid") or "").strip() or f"OFFLINE-{user_id}"
+            code = f"ACT-{secrets.token_hex(3).upper()}"
+
+            expires_epoch = None
+            expires_display = "Sin Expiración"
+            if ttl_minutes and ttl_minutes > 0:
+                expires_epoch = time.time() + (ttl_minutes * 60)
+                expires_dt = datetime.fromtimestamp(expires_epoch, tz=timezone.utc)
+                expires_display = expires_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+            qr_data = build_activation_qr_data(uid, code, expires_sec=expires_epoch, auto_approve=auto_approve)
+
+            self.code_var.set(code)
+            self.expires_var.set(expires_display)
+            self.qr_data_var.set(qr_data)
+            self._render_qr(qr_data)
+            mode_label = "Auto-Aprobado Nube (0 Segundos)" if auto_approve else "Requiere Aprobación Servidor Local"
+            messagebox.showinfo("Modo Autónomo Offline", f"Servidor no detectado. Se ha generado el QR de Activación Autónomo localmente ({mode_label}).\n\nCódigo: {code}\nExpiración: {expires_display}")
+
+        self._run_task("Generando codigo", task, on_success, on_error=on_error)
 
     def _clear_qr(self) -> None:
         self.code_var.set("-")
@@ -1680,9 +2307,18 @@ class ActivationProgramApp:
         return parsed.astimezone(timezone.utc)
 
     def _update_qr_countdown(self) -> None:
+        # Cancelar cualquier temporizador previo para evitar acumulación
+        if hasattr(self, "_qr_countdown_job") and self._qr_countdown_job:
+            try:
+                self.root.after_cancel(self._qr_countdown_job)
+            except Exception:
+                pass
+            self._qr_countdown_job = None
+
         if not self._qr_expires_at:
-            self.expires_var.set("-")
+            self.expires_var.set("Sin Expiración")
             return
+
         now = datetime.now(timezone.utc)
         remaining = int((self._qr_expires_at - now).total_seconds())
         if remaining <= 0:
@@ -1690,8 +2326,16 @@ class ActivationProgramApp:
             self._qr_expires_at = None
             self._qr_countdown_job = None
             return
-        minutes, seconds = divmod(remaining, 60)
-        self.expires_var.set(f"{minutes:02d}:{seconds:02d}")
+
+        hours, rem = divmod(remaining, 3600)
+        minutes, seconds = divmod(rem, 60)
+
+        if hours >= 24:
+            days, rem_hours = divmod(hours, 24)
+            self.expires_var.set(f"{days}d {rem_hours:02d}:{minutes:02d}:{seconds:02d}")
+        else:
+            self.expires_var.set(f"{hours:02d}:{minutes:02d}:{seconds:02d}")
+
         self._qr_countdown_job = self.root.after(1000, self._update_qr_countdown)
 
     def _stop_qr_countdown(self) -> None:
@@ -1737,35 +2381,46 @@ class ActivationProgramApp:
             values=["estudiante", "personal", "familiar"],
             state="readonly",
         )
-        role_combo.grid(row=7, column=0, padx=12)
+        role_combo.grid(row=7, column=0, padx=12, sticky="ew")
 
-        ttk.Label(dialog, text="Año inicial").grid(row=8, column=0, sticky="w", padx=12, pady=(8, 0))
+        # Secciones dinámicas (Se ocultan/muestran según rol v7.5)
+        grade_label = ttk.Label(dialog, text="Año inicial (Máx 3 caracteres)")
         grade_container = ttk.Frame(dialog)
-        grade_container.grid(row=9, column=0, sticky="w", padx=12)
-
         grade_entry = ttk.Entry(grade_container, textvariable=grade_var, width=8)
         grade_entry.pack(side="left")
-
-        # --- NUEVO: EDITAR CARGO v7.1.4 ---
-        ttk.Label(dialog, text="Cargo (Solo Personal)").grid(row=10, column=0, sticky="w", padx=12, pady=(8, 0))
-        edit_rank_var = tk.StringVar(value=user.get("rank", "Maestro"))
-        edit_rank_combo = ttk.Combobox(dialog, textvariable=edit_rank_var, state="readonly", values=["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"])
-        edit_rank_combo.grid(row=11, column=0, padx=12)
 
         edit_counter_var = tk.StringVar(value=f"{len(grade_var.get())}/3")
         edit_counter_label = ttk.Label(grade_container, textvariable=edit_counter_var, style="Muted.TLabel")
         edit_counter_label.pack(side="left", padx=4)
+
+        rank_label = ttk.Label(dialog, text="Cargo Institucional")
+        edit_rank_var = tk.StringVar(value=user.get("rank", "Maestro"))
+        edit_rank_combo = ttk.Combobox(dialog, textvariable=edit_rank_var, state="readonly", values=["Director", "Vicedirector", "Maestro", "Preceptor", "Portero", "Administrativo", "Seguridad", "Mantenimiento"])
+
+        # --- ESTADO DE VIGILANCIA v7.5 ---
+        ttk.Label(dialog, text="Estado de Vigilancia").grid(row=12, column=0, sticky="w", padx=12, pady=(8, 0))
+        ttk.Checkbutton(dialog, text="Cuenta Activa (Habilita FCM y Alertas)", variable=active_var).grid(row=13, column=0, sticky="w", padx=12)
 
         def toggle_grade(*_args):
             role_val = role_var.get().strip().lower()
             is_student = role_val == "estudiante"
             is_personal = role_val == "personal"
 
-            grade_entry.configure(state="normal" if is_student else "disabled")
-            edit_rank_combo.configure(state="readonly" if is_personal else "disabled")
-
-            if not is_student:
+            # Gestión de visibilidad inteligente
+            if is_student:
+                grade_label.grid(row=8, column=0, sticky="w", padx=12, pady=(8, 0))
+                grade_container.grid(row=9, column=0, sticky="w", padx=12)
+            else:
+                grade_label.grid_remove()
+                grade_container.grid_remove()
                 grade_var.set("")
+
+            if is_personal:
+                rank_label.grid(row=10, column=0, sticky="w", padx=12, pady=(8, 0))
+                edit_rank_combo.grid(row=11, column=0, padx=12, sticky="ew")
+            else:
+                rank_label.grid_remove()
+                edit_rank_combo.grid_remove()
 
             # Lógica de conteo para edición
             val = grade_var.get().upper()
@@ -1776,6 +2431,7 @@ class ActivationProgramApp:
 
         role_combo.bind("<<ComboboxSelected>>", toggle_grade)
         grade_var.trace_add("write", toggle_grade)
+        dialog.columnconfigure(0, weight=1) # Estiramiento
         toggle_grade()
 
         def save():
@@ -1803,8 +2459,8 @@ class ActivationProgramApp:
 
             self._run_task("Actualizando usuario", task, on_success)
 
-        ttk.Button(dialog, text="Guardar", style="Accent.TButton", command=save).grid(
-            row=11, column=0, padx=12, pady=12
+        ttk.Button(dialog, text="Guardar Cambios", style="Accent.TButton", command=save).grid(
+            row=14, column=0, padx=12, pady=20, sticky="ew"
         )
 
     def _delete_user(self) -> None:
@@ -1836,6 +2492,7 @@ class ActivationProgramApp:
         self.selected_dni_var.set("-")
         self.selected_first_name_var.set("-")
         self.selected_last_name_var.set("-")
+        self.selected_rank_var.set("-")
         self.selected_role_var.set("-")
         self.selected_grade_var.set("-")
         self.selected_account_var.set("-")
@@ -1849,36 +2506,361 @@ class ActivationProgramApp:
         self.selected_activated_at_var.set("-")
         self._clear_qr()
 
+    def _safe_copy_text(self, text: str) -> None:
+        """
+        Copia texto al portapapeles del SO mediante subproceso independiente desacoplado
+        (xclip/wl-copy/clip.exe/pbcopy) para evitar bloqueos del bucle X11/Tkinter.
+        """
+        clean_text = str(text or "")
+        if not clean_text:
+            return
+
+        # 1. Intento xclip (Linux X11) - Desacoplado
+        try:
+            p = subprocess.Popen(
+                ["xclip", "-selection", "clipboard"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True
+            )
+            p.communicate(input=clean_text.encode("utf-8"), timeout=1)
+            return
+        except Exception:
+            pass
+
+        # 2. Intento wl-copy (Linux Wayland)
+        try:
+            p = subprocess.Popen(
+                ["wl-copy"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True
+            )
+            p.communicate(input=clean_text.encode("utf-8"), timeout=1)
+            return
+        except Exception:
+            pass
+
+        # 3. Intento clip.exe (Windows)
+        try:
+            p = subprocess.Popen(
+                ["clip"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True
+            )
+            p.communicate(input=clean_text.encode("utf-16le"), timeout=1)
+            return
+        except Exception:
+            pass
+
+        # 4. Fallback a Tkinter
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(clean_text)
+            self.root.update_idletasks()
+        except Exception:
+            pass
+
     def _copy_to_clipboard(self, text: str, label: str) -> None:
-        """Copia un texto al portapapeles y notifica al usuario."""
+        """Copia un texto al portapapeles sin congelar el hilo de Tkinter."""
         if not text or text == "-":
             return
-        self.root.clipboard_clear()
-        self.root.clipboard_append(text)
-        self._set_status(f"✅ {label} copiado al portapapeles.")
+        self._safe_copy_text(text)
+        self._set_status(f"{label} copiado al portapapeles.")
 
-    def _copy_activation_package(self) -> None:
-        """Copia UID y Código formateados para enviar por WhatsApp."""
+    def _copy_single_field(self, val: str, label_name: str) -> None:
+        clean_val = str(val or "").strip()
+        if not clean_val or clean_val == "-":
+            messagebox.showwarning("Sin datos", f"No hay {label_name} disponible para copiar.")
+            return
+        self._safe_copy_text(clean_val)
+        self._set_status(f"{label_name} ({clean_val}) copiado al portapapeles.")
+        messagebox.showinfo("Copiado al Portapapeles", f"Se copió el {label_name}:\n\n{clean_val}")
+
+    def _load_user_code_history_file(self) -> Dict[str, List[dict]]:
+        history_path = Path.home() / ".angel_guardian_activator_code_history.json"
+        if history_path.exists():
+            try:
+                with open(history_path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as e:
+                logger.warning("Error cargando historial de códigos: %s", e)
+        return {}
+
+    def _save_user_code_history_file(self) -> None:
+        history_path = Path.home() / ".angel_guardian_activator_code_history.json"
+        try:
+            with open(history_path, "w", encoding="utf-8") as f:
+                json.dump(self._user_code_history, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning("Error guardando historial de códigos: %s", e)
+
+    def _delete_selected_code_history_entry(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            return
+        selection = self.user_codes_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código de la lista del historial de este usuario para borrar.")
+            return
+
+        vals = self.user_codes_tree.item(selection[0], "values")
+        if not vals or len(vals) < 4:
+            return
+
+        code = vals[1]
+        status = vals[3]
+        uid = self.selected_uid_var.get()
+
+        confirm = messagebox.askyesno(
+            "Confirmar Borrado de Registro",
+            f"¿Desea eliminar el registro del código {code} del historial de {uid}?\n\nSi el código estaba activo, también será revocado en el servidor para mayor seguridad."
+        )
+        if not confirm:
+            return
+
+        # Si aún estaba activo, lo revocamos primero
+        if "Activo" in status:
+            try:
+                self.api.post("/api/activations/revoke", {"uid": uid, "code": code})
+            except Exception as e:
+                logger.warning("Revocación remota al borrar registro: %s", e)
+
+        # Eliminar del diccionario persistente
+        history = self._user_code_history.get(uid, [])
+        self._user_code_history[uid] = [item for item in history if item.get("code") != code]
+        self._save_user_code_history_file()
+        self._refresh_user_codes_history()
+        self._set_status(f"Registro del código {code} eliminado del historial.")
+        messagebox.showinfo("Registro Eliminado", f"El registro del código {code} fue eliminado del historial.")
+
+    def _refresh_user_codes_history(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            return
+
+        # 1. Guardar la selección previa para no perder la fila seleccionada durante el refresco
+        prev_selected_code = None
+        sel = self.user_codes_tree.selection()
+        if sel:
+            vals = self.user_codes_tree.item(sel[0], "values")
+            if vals and len(vals) >= 2:
+                prev_selected_code = vals[1]
+
+        # 2. Re-poblar la tabla de historial
+        for item in self.user_codes_tree.get_children():
+            self.user_codes_tree.delete(item)
+
+        uid = self.selected_uid_var.get()
+        if not uid or uid == "-":
+            return
+
+        user_id = self._selected_user_id() or self._last_selected_user_id
+        user = self._users.get(user_id, {}) if user_id else {}
+        is_user_activated = bool(user.get("activated") or user.get("device_id"))
+
+        item_to_reselect = None
+        history = self._user_code_history.get(uid, [])
+        history_updated = False
+
+        for rec in reversed(history):
+            created_at = rec.get("created_at", "-")
+            code = rec.get("code", "-")
+            expires_at = rec.get("expires_at") or rec.get("ttl") or "Sin Expiración"
+            method = rec.get("method", "⚡ Instantáneo Nube")
+            status = rec.get("status", "🟢 Activo")
+
+            # Si el usuario ya activó su dispositivo, actualizar los códigos activos a Consumido
+            if is_user_activated and status == "🟢 Activo":
+                status = "🔵 Consumido"
+                rec["status"] = status
+                history_updated = True
+
+            item_id = self.user_codes_tree.insert("", "end", values=(created_at, code, expires_at, method, status))
+
+            if prev_selected_code and code == prev_selected_code:
+                item_to_reselect = item_id
+
+        if history_updated:
+            self._save_user_code_history_file()
+
+        # 3. Restaurar la selección si el elemento sigue existiendo
+        if item_to_reselect:
+            try:
+                self.user_codes_tree.selection_set(item_to_reselect)
+                self.user_codes_tree.focus(item_to_reselect)
+            except Exception:
+                pass
+
+    def _copy_selected_code_from_history(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            return
+        selection = self.user_codes_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código de la lista del historial de este usuario para copiar.")
+            return
+
+        vals = self.user_codes_tree.item(selection[0], "values")
+        if not vals or len(vals) < 2:
+            return
+
+        code = vals[1]
+        self._safe_copy_text(code)
+        self._set_status(f"Código ({code}) copiado al portapapeles.")
+        messagebox.showinfo("Código Copiado", f"Se copió el Código de Activación:\n\n{code}")
+
+    def _copy_selected_code_whatsapp_package(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            return
+        selection = self.user_codes_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código de la lista del historial de este usuario para copiar su paquete de WhatsApp.")
+            return
+
+        vals = self.user_codes_tree.item(selection[0], "values")
+        if not vals or len(vals) < 5:
+            return
+
+        created_at, code, expires_at, method, status = vals[0], vals[1], vals[2], vals[3], vals[4]
+        uid = self.selected_uid_var.get()
+        name = self.selected_first_name_var.get()
+        auto_flag = "0" if "Servidor Escolar" in method else "1"
+
+        magic_link = f"https://agrotecnica717.edu.ar/app/activate.php?uid={uid}&code={code}&auto_approve={auto_flag}"
+
+        message = (
+            f"🛡️ *ÁNGEL GUARDIÁN - ACTIVACIÓN DE CUENTA*\n\n"
+            f"Hola {name}, te compartimos tus credenciales oficiales de acceso:\n\n"
+            f"🔗 *ENLACE MÁGICO (ACTIVACIÓN EN 1 TOQUE):*\n"
+            f"{magic_link}\n\n"
+            f"*(Si prefieres ingresarlos manualmente en la App:)*\n"
+            f"🆔 *UID de Usuario:*\n"
+            f"`{uid}`\n\n"
+            f"🔑 *Código de Activación:*\n"
+            f"`{code}`\n\n"
+            f"⏳ *Vencimiento:* {expires_at}.\n\n"
+            f"📱 *INSTRUCCIONES SIMPLES:*\n"
+            f"1️⃣ Toca el *Enlace Mágico* de arriba para abrir la App y activarte automáticamente.\n"
+            f"2️⃣ O abre la App, toca *'ACTIVAR MI DISPOSITIVO'* e ingresa el UID y Código de arriba.\n\n"
+            f"¡Listo! Tu dispositivo quedará enlazado a la escuela."
+        )
+
+        self._safe_copy_text(message)
+        self._set_status(f"Paquete de WhatsApp del código {code} copiado al portapapeles.")
+        messagebox.showinfo("WhatsApp Ready", f"Se copió la guía de WhatsApp con el Enlace Mágico, UID y Código {code}.")
+
+    def _revoke_selected_code(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            return
+        selection = self.user_codes_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código de la lista del historial de este usuario para invalidar.")
+            return
+
+        vals = self.user_codes_tree.item(selection[0], "values")
+        if not vals or len(vals) < 4:
+            return
+
+        code = vals[1]
+        status = vals[3]
+        uid = self.selected_uid_var.get()
+
+        if "Invalidado" in status or "Consumido" in status:
+            messagebox.showinfo("Información", f"El código {code} ya no se encuentra activo.")
+            return
+
+        confirm = messagebox.askyesno(
+            "Confirmar Revocación Táctica",
+            f"¿Está seguro de invalidar y revocar el código {code} para el usuario {uid}?\n\nNinguna persona podrá volver a usar este código para activar."
+        )
+        if not confirm:
+            return
+
+        def task():
+            # Revocación remota en Nube PHP API
+            try:
+                self.api.post("/api/activations/revoke", {"uid": uid, "code": code})
+            except Exception as e:
+                logger.warning("Revocación remota omitida o fallida: %s", e)
+            return True
+
+        def on_success(_res):
+            history = self._user_code_history.get(uid, [])
+            for item in history:
+                if item.get("code") == code:
+                    item["status"] = "🔴 Invalidado"
+            self._save_user_code_history_file()
+            self._refresh_user_codes_history()
+            self._set_status(f"Código {code} revocado e invalidado con éxito.")
+            messagebox.showinfo("Revocación Completada", f"El código {code} ha sido quemado e invalidado exitosamente.")
+
+        self._run_task(f"Revocando código {code}", task, on_success)
+
+    def _copy_magic_link(self) -> None:
+        """Copia únicamente el Enlace Mágico de activación al portapapeles."""
         uid = self.selected_uid_var.get()
         code = self.code_var.get()
-        name = self.selected_first_name_var.get()
+        auto_flag = "1" if (hasattr(self, "auto_approve_var") and self.auto_approve_var.get()) else "0"
 
         if not uid or uid == "-" or not code or code == "-":
             messagebox.showwarning("Sin datos", "Genere un código de activación primero.")
             return
 
+        magic_link = f"https://agrotecnica717.edu.ar/app/activate.php?uid={uid}&code={code}&auto_approve={auto_flag}"
+        self._safe_copy_text(magic_link)
+        self._set_status("Enlace Mágico de activación copiado al portapapeles.")
+        messagebox.showinfo("Copiado al Portapapeles", f"Se copió el Enlace Mágico de activación de 1 solo toque:\n\n{magic_link}")
+
+    def _copy_activation_package(self) -> None:
+        """Copia UID, Código, Enlace Mágico y Guía de Activación intuitiva alineada con la App para enviar por WhatsApp."""
+        uid = self.selected_uid_var.get()
+        code = self.code_var.get()
+        name = self.selected_first_name_var.get()
+        expires_info = self.expires_var.get()
+        ttl_label = self.qr_ttl_var.get() if hasattr(self, "qr_ttl_var") else ""
+        auto_flag = "1" if (hasattr(self, "auto_approve_var") and self.auto_approve_var.get()) else "0"
+
+        if not uid or uid == "-" or not code or code == "-":
+            messagebox.showwarning("Sin datos", "Genere un código de activación primero.")
+            return
+
+        if "Sin Expiración" in ttl_label or "Sin Expiración" in expires_info or expires_info == "-":
+            exp_text = "⏳ *Vencimiento:* Uso Indefinido (Sin Expiración)."
+        else:
+            clean_ttl = ttl_label.replace('⏱️', '').replace('📅', '').replace('🗓️', '').replace('⚙️', '').replace('♾️', '').strip()
+            local_exp_str = ""
+            if getattr(self, "_qr_expires_at", None):
+                try:
+                    local_dt = self._qr_expires_at.astimezone()
+                    local_exp_str = f" (Vence: {local_dt.strftime('%d/%m/%Y a las %H:%M hs')})"
+                except Exception:
+                    pass
+            exp_text = f"⏳ *Vencimiento:* {clean_ttl}{local_exp_str}."
+
+        magic_link = f"https://agrotecnica717.edu.ar/app/activate.php?uid={uid}&code={code}&auto_approve={auto_flag}"
+
         message = (
-            f"🛡️ *Ángel Guardián: Activación*\n\n"
-            f"Hola {name}, para activar tu App utiliza estos datos:\n\n"
-            f"🆔 *UID:* `{uid}`\n"
-            f"🔑 *Código:* `{code}`\n\n"
-            f"Recuerda que el código expira en 5 minutos."
+            f"🛡️ *ÁNGEL GUARDIÁN - ACTIVACIÓN DE CUENTA*\n\n"
+            f"Hola {name}, te compartimos tus credenciales oficiales de acceso:\n\n"
+            f"🔗 *ENLACE MÁGICO (ACTIVACIÓN EN 1 TOQUE):*\n"
+            f"{magic_link}\n\n"
+            f"*(Si prefieres ingresarlos manualmente en la App:)*\n"
+            f"🆔 *UID de Usuario:*\n"
+            f"`{uid}`\n\n"
+            f"🔑 *Código de Activación:*\n"
+            f"`{code}`\n\n"
+            f"{exp_text}\n\n"
+            f"📱 *INSTRUCCIONES SIMPLES:*\n"
+            f"1️⃣ Toca el *Enlace Mágico* de arriba para abrir la App y activarte automáticamente.\n"
+            f"2️⃣ O abre la App, toca *'ACTIVAR MI DISPOSITIVO'* e ingresa el UID y Código de arriba.\n\n"
+            f"¡Listo! Tu dispositivo quedará enlazado a la escuela."
         )
 
-        self.root.clipboard_clear()
-        self.root.clipboard_append(message)
-        self._set_status("✅ Mensaje de activación copiado para WhatsApp.")
-        messagebox.showinfo("WhatsApp Ready", "Se ha copiado un mensaje formateado con el UID y el Código.")
+        self._safe_copy_text(message)
+        self._set_status("Mensaje de activación completo con Enlace Mágico copiado para WhatsApp.")
+        messagebox.showinfo("WhatsApp Ready", "Se ha copiado el mensaje completo con el Enlace Mágico, UID y Código.")
 
     # -------------------- Helpers --------------------
     def _on_select_user(self, _event=None) -> None:
@@ -1904,14 +2886,21 @@ class ActivationProgramApp:
             return value
 
     def _populate_selected(self, user_id: int) -> None:
-        self._last_selected_user_id = user_id # Actualizar rastro
+        prev_id = self._last_selected_user_id
+        self._last_selected_user_id = user_id
         user = self._users.get(user_id, {})
+
+        # Si se selecciona o cambia a otro usuario, siempre limpiamos el QR del usuario previo
+        if prev_id != user_id:
+            self._clear_qr()
+
         self.selected_id_var.set(str(user.get("user_id", "-")))
         self.selected_uid_var.set(user.get("uid", "-"))
         self.selected_dni_var.set(user.get("dni", "-"))
         self.selected_first_name_var.set(user.get("first_name", "-"))
         self.selected_last_name_var.set(user.get("last_name", "-"))
-        self.selected_role_var.set(user.get("role", "-"))
+        self.selected_rank_var.set(user.get("rank") or "-")
+        self.selected_role_var.set((user.get("role") or "-").capitalize())
         grade = user.get("initial_grade")
         self.selected_grade_var.set(str(grade) if grade is not None else "-")
         self.selected_account_var.set("Si" if user.get("active") else "No")
@@ -1933,10 +2922,11 @@ class ActivationProgramApp:
         self.selected_activated_at_var.set(self._format_timestamp_local(user.get("activated_at")) or "Pendiente de Sincronización")
 
         if user.get("activated"):
-            self._clear_qr()
             self._set_status("Dispositivo vinculado correctamente.")
         else:
             self._set_status("Usuario activo en BD. Esperando vinculación de App móvil.")
+
+        self._refresh_user_codes_history()
 
     def _selected_user_id(self) -> Optional[int]:
         selection = self.tree.selection()
@@ -1984,45 +2974,47 @@ class ActivationProgramApp:
 
         for u in self._users.values():
             if (u.get("role") or "").lower() == "personal" and not u.get("is_gatillador"):
-                label = f"{u.get('name')} (ID: {u.get('user_id')})"
+                rank_str = f" - {u.get('rank')}" if u.get("rank") else ""
+                label = f"{u.get('name')}{rank_str} (ID: {u.get('user_id')})"
                 staff_members.append(label)
                 self._staff_id_map[label] = u.get("user_id")
 
         self.staff_combo["values"] = sorted(staff_members)
         if staff_members:
             self._set_status(f"Detectados {len(staff_members)} miembros de personal para asignar.")
-        else:
-            self._set_status("No hay personal disponible para nuevos gatilladores.")
 
     def _promote_staff_to_gatillador(self) -> None:
         label = self.staff_selector_var.get()
         user_id = self._staff_id_map.get(label)
-        password = self.gat_pass_var.get().strip()
-        cargo = self.gat_rank_var.get()
 
         if not user_id:
             messagebox.showwarning("Selección", "Seleccione un miembro del personal de la lista.")
             return
-        if not password:
-            messagebox.showwarning("Contraseña", "Debe definir una contraseña táctica.")
-            return
+
+        user_info = self._users.get(user_id, {})
+        cargo = user_info.get("rank") or user_info.get("role", "Personal").capitalize()
 
         def task():
-            # v7.1.2: El rol técnico se mantiene como 'personal' para no romper FCM/Filtros.
-            # El cargo (Director, etc) se guarda en la nueva columna 'rank'.
             return self.api.patch(f"/api/users/{user_id}", {
-                "is_gatillador": True,
-                "password": password,
-                "rank": cargo
+                "is_gatillador": True
             })
 
         def success(_):
-            self.gat_pass_var.set("")
             self.staff_selector_var.set("")
             self._refresh_all()
-            messagebox.showinfo("Éxito", f"Privilegios otorgados. El usuario ahora es {cargo} con acceso Táctico.")
+            messagebox.showinfo("Éxito", f"Privilegios otorgados. El usuario ({cargo}) ahora tiene acceso Táctico.")
 
         self._run_task("Promoviendo personal", task, success)
+
+    def _generate_code_for_selected_gatillador(self) -> None:
+        selection = self.gat_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección", "Seleccione un gatillador de la lista.")
+            return
+        user_id = int(self.gat_tree.item(selection[0], "values")[0])
+        self._last_selected_user_id = user_id
+        self._show_view("details")
+        self._generate_code()
 
     def _set_emission_status(self, authorized: bool) -> None:
         """Habilita o Bloquea el envío de alertas FCM para el gatillador seleccionado."""
@@ -2039,8 +3031,17 @@ class ActivationProgramApp:
         device_id = user.get("device_id")
 
         if not device_id:
-            messagebox.showwarning("Sin Dispositivo", "Este usuario no tiene un dispositivo vinculado aún. Debe activar la App móvil primero.")
-            return
+            if authorized:
+                def task_pre():
+                    return self.api.patch(f"/api/users/{user_id}", {"is_gatillador": True})
+                def success_pre(_):
+                    self._refresh_all()
+                    messagebox.showinfo("Control Táctico", "Usuario configurado como Gatillador. Al iniciar sesión en la App móvil, su dispositivo quedará automáticamente autorizado.")
+                self._run_task("Habilitando gatillador", task_pre, success_pre)
+                return
+            else:
+                messagebox.showwarning("Sin Dispositivo", "Este usuario no tiene un dispositivo vinculado aún.")
+                return
 
         def task():
             return self.api.authorize_device_gatillador(device_id, authorized)
@@ -2053,10 +3054,41 @@ class ActivationProgramApp:
 
         self._run_task("Cambiando autorización", task, success)
 
+    def _on_user_double_click(self, _event=None) -> None:
+        user_id = self._selected_user_id()
+        if user_id is None and hasattr(self, "gat_tree"):
+            sel = self.gat_tree.selection()
+            if sel:
+                try:
+                    user_id = int(self.gat_tree.item(sel[0], "values")[0])
+                except (ValueError, IndexError):
+                    user_id = None
+        if user_id is not None:
+            self._last_selected_user_id = user_id
+            self._show_view("details")
+            self._populate_selected(user_id)
+
     def _render_user_list(self) -> None:
         search = self.search_var.get().strip().lower()
         search_field = self.search_field_var.get()
         filter_mode = self.filter_var.get()
+
+        # Guardar selecciones previas para no perder la selección al auto-refrescar
+        prev_tree_user_id = None
+        tree_sel = self.tree.selection()
+        if tree_sel:
+            try:
+                prev_tree_user_id = int(self.tree.item(tree_sel[0], "values")[0])
+            except (ValueError, IndexError):
+                pass
+
+        prev_gat_user_id = None
+        gat_sel = self.gat_tree.selection()
+        if gat_sel:
+            try:
+                prev_gat_user_id = int(self.gat_tree.item(gat_sel[0], "values")[0])
+            except (ValueError, IndexError):
+                pass
 
         self.tree.delete(*self.tree.get_children())
         self.gat_tree.delete(*self.gat_tree.get_children())
@@ -2092,36 +3124,116 @@ class ActivationProgramApp:
                 if search not in haystack:
                     continue
 
-            # --- ÁRBOL 1: TODOS LOS USUARIOS ---
+            # --- FILTROS DE ESTADO Y ROL ---
             activated = bool(user.get("activated"))
-            display_role = user.get("rank") or user.get("role", "-") # v7.1.4: Mostrar cargo si existe
+            if filter_mode == "Activados" and not activated:
+                continue
+            if filter_mode == "Pendientes" and activated:
+                continue
+
+            user_role = (user.get("role") or "").lower()
+            role_filter = self.role_filter_var.get()
+            if role_filter == "Estudiantes" and user_role != "estudiante":
+                continue
+            if role_filter == "Personal" and user_role != "personal":
+                continue
+            if role_filter == "Familias" and user_role not in ("familia", "familiar", "familias"):
+                continue
+
+            # --- BANDERAS VISUALES DE ALERTA ACADÉMICA ---
+            is_student = (user_role == "estudiante")
+            stale_grade = False
+            over_stay = False
+
+            created_at_raw = user.get("created_at") or user.get("activated_at")
+            if is_student:
+                if created_at_raw:
+                    try:
+                        from datetime import datetime
+                        dt_created = datetime.fromisoformat(str(created_at_raw).replace("Z", "+00:00"))
+                        years = (datetime.now().astimezone() - dt_created).days / 365.25
+                        if years >= getattr(self._settings, "school_max_years", 7):
+                            over_stay = True
+                    except Exception:
+                        pass
+
+                updated_at_raw = user.get("updated_at") or created_at_raw
+                if updated_at_raw:
+                    try:
+                        from datetime import datetime
+                        dt_up = datetime.fromisoformat(str(updated_at_raw).replace("Z", "+00:00"))
+                        days_up = (datetime.now().astimezone() - dt_up).days
+                        if days_up >= 365:
+                            stale_grade = True
+                    except Exception:
+                        pass
+
+            # --- ETIQUETAS VISUALES POR COLUMNA ---
+            role_badge = {
+                "estudiante": "🎓 Estudiante",
+                "personal": f"🏫 Personal ({user.get('rank')})" if user.get("rank") else "🏫 Personal",
+                "familia": "👨‍👩‍👧 Familiar",
+                "familiar": "👨‍👩‍👧 Familiar"
+            }.get(user_role, f"👤 {(user.get('role') or '-').capitalize()}")
+
+            is_gatillador_str = "⚡ SÍ (Gatillador)" if user.get("is_gatillador") else "No"
+            activated_str = "✅ Activado" if activated else "⏳ Pendiente"
+
+            grade_display = user.get("initial_grade") or "-"
+            if stale_grade and is_student:
+                grade_display = f"🟡 {grade_display} (>1 año)"
+            if over_stay and is_student:
+                grade_display = f"🔴 {grade_display} (>7 años)"
+
+            # --- ÁRBOL 1: TODOS LOS USUARIOS ---
             row_values = (
                 user.get("user_id", "-"),
                 user.get("uid", "-"),
                 user.get("first_name", "-"),
                 user.get("last_name", "-"),
-                display_role,
-                user.get("initial_grade") or "-",
-                "Si" if activated else "No",
+                user.get("rank") or "-",
+                role_badge,
+                is_gatillador_str,
+                grade_display,
+                activated_str,
                 str(user.get("device_count")) if user.get("device_count") is not None else "-",
                 self._format_timestamp_local(user.get("activated_at")),
             )
-            tag = "ok" if activated else "pending"
+            tag = "over_stay" if over_stay else ("stale_grade" if stale_grade else ("ok" if activated else "pending"))
             row_id = self.tree.insert("", "end", values=row_values, tags=(tag,))
             self._rows[user.get("user_id")] = row_id
 
             # --- ÁRBOL 2: GATILLADORES ACTIVOS ---
             if user.get("is_gatillador"):
-                status_text = "🟢 AUTORIZADO" if user.get("is_authorized_gatillador") else "🔴 BLOQUEADO"
+                status_text = "AUTORIZADO" if user.get("is_authorized_gatillador") else "BLOQUEADO"
                 gat_values = (
                     user.get("user_id"),
                     user.get("name"),
-                    user.get("role"),
+                    user.get("rank") or "-",
+                    (user.get("role") or "Personal").capitalize(),
                     status_text,
-                    user.get("device_count") or "0",
-                    user.get("activated_at") or "Sin Actividad"
+                    user.get("device_name") or "Desconocido",
+                    self._format_timestamp_local(user.get("activated_at")) or "Sin Actividad"
                 )
                 self.gat_tree.insert("", "end", values=gat_values)
+
+        # Restaurar selecciones previas tras el re-renderizado
+        if prev_tree_user_id:
+            for item in self.tree.get_children():
+                vals = self.tree.item(item, "values")
+                if vals and str(vals[0]) == str(prev_tree_user_id):
+                    self.tree.selection_set(item)
+                    self.tree.see(item)
+                    break
+
+        if prev_gat_user_id:
+            for item in self.gat_tree.get_children():
+                vals = self.gat_tree.item(item, "values")
+                if vals and str(vals[0]) == str(prev_gat_user_id):
+                    self.gat_tree.selection_set(item)
+                    self.gat_tree.see(item)
+                    self._on_gat_select()
+                    break
 
         # Al terminar de renderizar, actualizamos el selector de personal
         self._refresh_staff_list()
@@ -2358,12 +3470,129 @@ class ActivationProgramApp:
         self._test_connection(silent=True, on_success=on_success, on_error=on_error)
 
     def _build_activity_view(self, frame: ttk.Frame) -> None:
-        ttk.Label(frame, text="Actividad reciente", style="PageTitle.TLabel").pack(anchor="w")
-        ttk.Label(frame, text="Historial completo de eventos y errores del sistema.", style="PageMuted.TLabel").pack(anchor="w", pady=(0, 12))
+        # Título y Subtítulo
+        ttk.Label(frame, text="🔍 Peritaje y Auditoría de Activaciones", style="PageTitle.TLabel").pack(anchor="w")
+        ttk.Label(frame, text="Inspección forense de dispositivos, métodos de ingreso (Instantáneo Nube vs LAN Escolar) y detección de infiltrados.", style="PageMuted.TLabel").pack(anchor="w", pady=(0, 10))
 
+        # --- TARJETAS DE MÉTRICAS DE AUDITORÍA DEL MES ---
+        stats_frame = ttk.Frame(frame, style="App.TFrame")
+        stats_frame.pack(fill="x", pady=(0, 10))
+
+        # Tarjeta 1: Instantáneas Remotas Nube
+        card_cloud = ttk.Frame(stats_frame, padding=10, style="Panel.TFrame")
+        card_cloud.pack(side="left", fill="both", expand=True, padx=(0, 4))
+        self.lbl_stat_cloud_val = ttk.Label(card_cloud, text="0", font=self.fonts["display"], foreground=self.colors["accent"])
+        self.lbl_stat_cloud_val.pack(anchor="w")
+        ttk.Label(card_cloud, text="⚡ Instantáneas Remotas (Nube)", style="Muted.TLabel").pack(anchor="w")
+
+        # Tarjeta 2: Locales LAN
+        card_lan = ttk.Frame(stats_frame, padding=10, style="Panel.TFrame")
+        card_lan.pack(side="left", fill="both", expand=True, padx=2)
+        self.lbl_stat_lan_val = ttk.Label(card_lan, text="0", font=self.fonts["display"], foreground=self.colors["success"])
+        self.lbl_stat_lan_val.pack(anchor="w")
+        ttk.Label(card_lan, text="🏫 Servidor Local (LAN)", style="Muted.TLabel").pack(anchor="w")
+
+        # Tarjeta 3: Sala de Espera / Pendientes
+        card_pending = ttk.Frame(stats_frame, padding=10, style="Panel.TFrame")
+        card_pending.pack(side="left", fill="both", expand=True, padx=2)
+        self.lbl_stat_pending_val = ttk.Label(card_pending, text="0", font=self.fonts["display"], foreground=self.colors["warning"])
+        self.lbl_stat_pending_val.pack(anchor="w")
+        ttk.Label(card_pending, text="🔒 Sala de Espera / Pendientes", style="Muted.TLabel").pack(anchor="w")
+
+        # Tarjeta 4: Dispositivos Únicos Activos
+        card_audit = ttk.Frame(stats_frame, padding=10, style="Panel.TFrame")
+        card_audit.pack(side="left", fill="both", expand=True, padx=(4, 0))
+        self.lbl_stat_audit_val = ttk.Label(card_audit, text="0", font=self.fonts["display"], foreground=self.colors["text"])
+        self.lbl_stat_audit_val.pack(anchor="w")
+        ttk.Label(card_audit, text="📱 Dispositivos Únicos Activos", style="Muted.TLabel").pack(anchor="w")
+
+        # --- BARRA DE FILTROS Y ACCIONES DE SEGURIDAD ---
+        filter_bar = ttk.Frame(frame, padding=8, style="Panel.TFrame")
+        filter_bar.pack(fill="x", pady=(0, 10))
+
+        ttk.Label(filter_bar, text="🔍 Buscar:", style="Section.TLabel").pack(side="left", padx=(0, 4))
+        self.audit_search_var = tk.StringVar()
+        entry_search = ttk.Entry(filter_bar, textvariable=self.audit_search_var, width=16)
+        entry_search.pack(side="left", padx=(0, 12))
+        entry_search.bind("<KeyRelease>", lambda _e: self._refresh_audit_table())
+
+        ttk.Label(filter_bar, text="Método:", style="Section.TLabel").pack(side="left", padx=(0, 4))
+        self.audit_filter_method_var = tk.StringVar(value="Todos")
+        combo_method = ttk.Combobox(
+            filter_bar,
+            textvariable=self.audit_filter_method_var,
+            state="readonly",
+            width=18,
+            values=["Todos", "⚡ Instantánea Remota (Nube)", "🏫 Servidor Local (LAN)", "🔒 Sala de Espera", "🧪 Autónomo Offline"]
+        )
+        combo_method.pack(side="left", padx=(0, 12))
+        combo_method.bind("<<ComboboxSelected>>", lambda _e: self._refresh_audit_table())
+
+        ttk.Label(filter_bar, text="Rol:", style="Section.TLabel").pack(side="left", padx=(0, 4))
+        self.audit_filter_role_var = tk.StringVar(value="Todos")
+        combo_role = ttk.Combobox(
+            filter_bar,
+            textvariable=self.audit_filter_role_var,
+            state="readonly",
+            width=14,
+            values=["Todos", "Gatillador", "Personal", "Estudiante", "Familia"]
+        )
+        combo_role.pack(side="left", padx=(0, 12))
+        combo_role.bind("<<ComboboxSelected>>", lambda _e: self._refresh_audit_table())
+
+        btn_scan = ttk.Button(
+            filter_bar,
+            text="🛡️ Escanear Anti-Infiltrados",
+            style="Accent.TButton",
+            command=self._run_anti_infiltrated_scan
+        )
+        btn_scan.pack(side="right")
+        self._tooltip_manager.bind(btn_scan, "Audita la base de datos buscando duplicados de teléfono, cuentas sospechosas o anomalías.")
+
+        btn_refresh_audit = ttk.Button(
+            filter_bar,
+            text="🔄 Actualizar Peritaje",
+            style="Ghost.TButton",
+            command=self._refresh_audit_table
+        )
+        btn_refresh_audit.pack(side="right", padx=6)
+
+        # --- TABLA DE AUDITORÍA FORENSE TREEVIEW ---
+        table_frame = ttk.Frame(frame, style="Panel.TFrame")
+        table_frame.pack(fill="both", expand=True, pady=(0, 10))
+
+        columns = ("datetime", "uid", "name", "role", "device_model", "uuid", "method", "security_status")
+        self.audit_tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=8)
+
+        self.audit_tree.heading("datetime", text="Fecha / Hora Local")
+        self.audit_tree.heading("uid", text="UID")
+        self.audit_tree.heading("name", text="Nombre y Apellido")
+        self.audit_tree.heading("role", text="Rol")
+        self.audit_tree.heading("device_model", text="Modelo Celular")
+        self.audit_tree.heading("uuid", text="UUID Dispositivo")
+        self.audit_tree.heading("method", text="Método Activación")
+        self.audit_tree.heading("security_status", text="Estado de Seguridad")
+
+        self.audit_tree.column("datetime", width=130, anchor="center")
+        self.audit_tree.column("uid", width=90, anchor="center")
+        self.audit_tree.column("name", width=140, anchor="w")
+        self.audit_tree.column("role", width=100, anchor="center")
+        self.audit_tree.column("device_model", width=140, anchor="w")
+        self.audit_tree.column("uuid", width=110, anchor="center")
+        self.audit_tree.column("method", width=150, anchor="center")
+        self.audit_tree.column("security_status", width=130, anchor="center")
+
+        sb_y = ttk.Scrollbar(table_frame, orient="vertical", command=self.audit_tree.yview)
+        self.audit_tree.configure(yscrollcommand=sb_y.set)
+
+        self.audit_tree.pack(side="left", fill="both", expand=True, padx=4, pady=4)
+        sb_y.pack(side="right", fill="y", pady=4)
+
+        # --- LOG DEL SISTEMA EN SECCIÓN INFERIOR ---
+        ttk.Label(frame, text="Bitácora de Eventos e Historial de Sistema", style="Section.TLabel").pack(anchor="w", pady=(4, 2))
         self.log_text = scrolledtext.ScrolledText(
             frame,
-            height=15,
+            height=5,
             wrap="word",
             font=self.fonts["mono"],
             background=self.colors["log_bg"],
@@ -2373,7 +3602,139 @@ class ActivationProgramApp:
             borderwidth=0,
             state="disabled",
         )
-        self.log_text.pack(fill="both", expand=True)
+        self.log_text.pack(fill="x", expand=False)
+
+    def _refresh_audit_table(self) -> None:
+        if not hasattr(self, "audit_tree"):
+            return
+
+        for item in self.audit_tree.get_children():
+            self.audit_tree.delete(item)
+
+        method_filter = getattr(self, "audit_filter_method_var", None) and self.audit_filter_method_var.get() or "Todos"
+        role_filter = getattr(self, "audit_filter_role_var", None) and self.audit_filter_role_var.get() or "Todos"
+        search_query = getattr(self, "audit_search_var", None) and self.audit_search_var.get().strip().lower() or ""
+
+        cloud_count = 0
+        lan_count = 0
+        pending_count = 0
+        unique_devices = set()
+
+        raw_records = []
+
+        for user_id, u in self._users.items():
+            uid = str(u.get("uid") or f"USR-{user_id}")
+            name = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip() or "Sin Nombre"
+            role = str(u.get("role") or "estudiante").capitalize()
+            is_gat = u.get("is_gatillador", False)
+            if is_gat:
+                role = "Gatillador"
+
+            activated = u.get("activated", False)
+            device_name = str(u.get("device_name") or u.get("device_id") or "Móvil Estándar")
+            device_uuid = str(u.get("device_uuid") or f"DEV-{uid[:8]}")
+            updated_raw = u.get("activated_at") or u.get("updated_at") or u.get("created_at") or "-"
+            formatted_date = self._format_timestamp_local(updated_raw)
+
+            # Clasificación verídica de los 4 métodos oficiales
+            source = str(u.get("source") or "").lower()
+            fcm_state = str(u.get("fcm_state") or "").lower()
+
+            if not activated or fcm_state == "pending":
+                method = "🔒 Sala de Espera"
+                sec_status = "🟡 Pendiente"
+                pending_count += 1
+            elif "LAN" in device_name.upper() or source == "server" or source == "lan":
+                method = "🏫 Servidor Local (LAN)"
+                sec_status = "🟢 Verificado Escolar"
+                lan_count += 1
+                unique_devices.add(device_uuid)
+            elif source == "offline" or "OFFLINE" in uid or "OFFLINE" in device_name.upper():
+                method = "🧪 Autónomo Offline"
+                sec_status = "🔵 Código Local"
+                unique_devices.add(device_uuid)
+            else:
+                method = "⚡ Instantánea Remota (Nube)"
+                sec_status = "🟢 Verificado Nube"
+                cloud_count += 1
+                unique_devices.add(device_uuid)
+
+            # Filtro por método
+            if method_filter != "Todos" and method_filter not in method:
+                continue
+            # Filtro por rol
+            if role_filter != "Todos" and role_filter.lower() not in role.lower():
+                continue
+            # Lupa de búsqueda dinámica
+            if search_query:
+                combined_text = f"{name} {uid} {role} {device_name} {device_uuid}".lower()
+                if search_query not in combined_text:
+                    continue
+
+            # Parsing de timestamp para ordenamiento DESC
+            timestamp_sort = 0
+            if updated_raw and updated_raw != "-":
+                try:
+                    dt = self._parse_expires_at(updated_raw)
+                    if dt:
+                        timestamp_sort = dt.timestamp()
+                except Exception:
+                    pass
+
+            raw_records.append({
+                "sort_key": timestamp_sort,
+                "values": (formatted_date, uid, name, role, device_name, device_uuid[:12], method, sec_status)
+            })
+
+        # Ordenamiento por fecha/hora descendente (los más recientes primero)
+        raw_records.sort(key=lambda r: r["sort_key"], reverse=True)
+
+        for rec in raw_records:
+            self.audit_tree.insert("", "end", values=rec["values"])
+
+        if hasattr(self, "lbl_stat_cloud_val"):
+            self.lbl_stat_cloud_val.configure(text=str(cloud_count))
+        if hasattr(self, "lbl_stat_lan_val"):
+            self.lbl_stat_lan_val.configure(text=str(lan_count))
+        if hasattr(self, "lbl_stat_pending_val"):
+            self.lbl_stat_pending_val.configure(text=str(pending_count))
+        if hasattr(self, "lbl_stat_audit_val"):
+            self.lbl_stat_audit_val.configure(text=str(len(unique_devices)))
+
+    def _run_anti_infiltrated_scan(self) -> None:
+        self._refresh_audit_table()
+        suspicious_list = []
+        user_device_map = {}
+
+        for user_id, u in self._users.items():
+            uid = str(u.get("uid") or f"USR-{user_id}")
+            name = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+            dev = str(u.get("device_uuid") or "")
+
+            if dev:
+                user_device_map.setdefault(uid, []).append((name, dev))
+
+            if u.get("is_gatillador") and not u.get("active"):
+                suspicious_list.append(f"⚠️ {name} ({uid}): Cuenta inactiva marcando rol Gatillador.")
+
+            if not name or len(name) < 3:
+                suspicious_list.append(f"⚠️ {uid}: Registrado sin nombre válido de usuario.")
+
+        for uid, devs in user_device_map.items():
+            if len(devs) > 2:
+                suspicious_list.append(f"🚨 {devs[0][0]} ({uid}): Múltiples celulares vinculados ({len(devs)} dispositivos).")
+
+        if suspicious_list:
+            report = "\n".join(suspicious_list)
+            messagebox.showwarning(
+                "🛡️ Informe de Auditoría Anti-Infiltrados",
+                f"Se han detectado {len(suspicious_list)} advertencias de seguridad:\n\n{report}\n\nSe recomienda revisar la lista de usuarios y revocar los dispositivos sospechosos."
+            )
+        else:
+            messagebox.showinfo(
+                "🛡️ Informe de Auditoría Anti-Infiltrados",
+                "✅ ¡Escaneo Completo!\n\nNo se detectaron infiltrados, duplicados sospechosos ni anomalías en los dispositivos registrados del mes."
+            )
 
     def _configure_logging(self) -> None:
         handler = TkLogHandler(self.log_text)

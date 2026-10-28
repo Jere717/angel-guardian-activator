@@ -4,12 +4,16 @@
   "auto_refresh": true,
   "refresh_seconds": 4,
   "window_geometry": "1920x1003+0+77",
-  "discovered_ip": "192.168.1.100",
+  "discovered_ip": "192.168.1.53",
   "last_known_ip": "127.0.0.1",
   "personal_maestros_url": "http://10.0.20.240:8000",
   "estudiantes_url": "http://10.0.10.100:8000",
   "familias_url": "http://10.0.10.100:8000",
   "selected_server_profile": "estudiantes",
   "use_localhost_for_api": true,
-  "server_qr_url": "http://192.138.1.100:8000"
+  "server_qr_url": "http://192.168.1.53:8000",
+  "low_resource_mode": false,
+  "institution_name": "Escuela de Agrot\u00e9cnica N\u00b0 717",
+  "institution_subtitle": "Sistema T\u00e1ctico de Acreditaci\u00f3n Escolar",
+  "school_max_years": 7
 }

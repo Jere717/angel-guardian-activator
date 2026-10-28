@@ -19,7 +19,7 @@ def build_server_qr_data(base_url: str, *, fallback_ip: str = BEACON_FALLBACK_IP
     return f"AGSERVER:{fallback_ip}:{fallback_port}"
 
 
-def build_activation_qr_data(uid: str, code: str) -> str:
+def build_activation_qr_data(uid: str, code: str, expires_sec: int | float | None = None, auto_approve: bool = True) -> str:
     clean_uid = str(uid or "").strip()
     clean_code = str(code or "").strip()
 
@@ -29,6 +29,11 @@ def build_activation_qr_data(uid: str, code: str) -> str:
         raise ValueError("Codigo vacio para QR de activacion.")
 
     query = f"uid={clean_uid}&code={clean_code}"
+    if expires_sec and int(expires_sec) > 0:
+        query += f"&expires={int(expires_sec)}"
+
+    auto_flag = "1" if auto_approve else "0"
+    query += f"&auto_approve={auto_flag}"
     return f"angelguardian://activate?{query}"
 
 

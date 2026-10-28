@@ -55,39 +55,70 @@ def _configure_panel_style(style: ttk.Style, name: str, background: str, border:
 
 def apply_theme(style: ttk.Style, root: tk.Tk) -> tuple[dict, dict]:
     fonts = _build_fonts(root)
-    # --- PALETA "TACTICAL ORANGE" v8.2 (Identidad Activador) ---
+    # --- PALETA TÁCTICA EXPANDIDA "NARANJA GESTIÓN" v8.3.5 (Identidad Activador) ---
     colors = {
-        "bg": "#F8FAFC",          # Fondo Slate muy claro
-        "card": "#FFFFFF",        # Tarjetas Blanco Puro
-        "card_alt": "#F1F5F9",    # Gris suave para secciones
-        "accent": "#F97316",      # NARANJA Táctico (Botones)
-        "accent_dark": "#EA580C", # Naranja Profundo
-        "accent_soft": "#FFF7ED", # Naranja pastel para hover
-        "accent_tint": "#FFEDD5", # Tinte naranja suave
-        "text": "#1E293B",        # Slate Oscuro
-        "muted": "#64748B",       # Gris medio
-        "success": "#16A34A",     # Verde éxito
-        "warning": "#D97706",     # Ámbar
-        "danger": "#DC2626",      # Rojo
-        "header_start": "#F97316",# Degradado Naranja
+        # --- SUPERFICIES SLATE PREMIUN ---
+        "bg": "#F8FAFC",          # Slate 50
+        "card": "#FFFFFF",        # Blanco puro
+        "card_alt": "#F1F5F9",    # Slate 100
+        "card_hover": "#E2E8F0",  # Slate 200
+        "border": "#CBD5E1",      # Slate 300
+        "border_dark": "#94A3B8", # Slate 400
+        "text": "#0F172A",        # Slate 900
+        "muted": "#64748B",       # Slate 500
+
+        # --- IDENTIDAD GESTIÓN Y ACTIVACIÓN (NARANJA TÁCTICO) ---
+        "accent": "#F97316",      # Orange 500
+        "accent_dark": "#EA580C", # Orange 600
+        "accent_soft": "#FFF7ED", # Orange 50
+        "accent_tint": "#FFEDD5", # Orange 100
+        "accent_glow": "#FB923C", # Orange 400
+
+        # --- BANDERAS TÁCTICAS Y ACADÉMICAS ---
+        "academic_active": "#0284C7",  # Sky 600 (Promoción/Cursos)
+        "academic_soft": "#E0F2FE",    # Sky 100
+        "academic_dark": "#075985",    # Sky 800
+        "warning_outdated": "#CA8A04", # Yellow 600 (Curso desactualizado)
+        "warning_soft": "#FEF9C3",     # Yellow 100
+        "warning_dark": "#854D0E",     # Yellow 800
+        "danger_legacy": "#DC2626",    # Red 600 (Estudiante >7 años)
+        "danger_soft": "#FEE2E2",      # Red 100
+        "danger_dark": "#991B1B",      # Red 800
+        "success_promoted": "#16A34A",  # Green 600
+        "success_soft": "#DCFCE7",     # Green 100
+        "success_dark": "#166534",     # Green 800
+
+        # --- ROLES TÁCTICOS ---
+        "personal": "#9D553B",        # Marrón Tierra
+        "personal_light": "#FFF7F5",
+        "estudiantes": "#2563EB",     # Azul Eléctrico
+        "estudiantes_light": "#EFF6FF",
+        "familiar": "#16A34A",        # Verde Esmeralda
+        "familiar_light": "#F0FDF4",
+        "all": "#0F172A",
+
+        # --- ESTADOS GENERALES Y CONTROLES ---
+        "success": "#16A34A",
+        "warning": "#D97706",
+        "danger": "#DC2626",
+        "header_start": "#F97316",
         "header_end": "#EA580C",
         "header_orb_1": "#FB923C",
         "header_orb_2": "#FFEDD5",
         "header_subtext": "#FFEDD5",
-        "border": "#E2E8F0",
-        "nav_bg": "#F1F5F9",      # Barra Lateral
-        "nav_active": "#FFFFFF",  # Fondo botón activo
-        "nav_active_fg": "#F97316",# Texto naranja activo
+        "nav_bg": "#F1F5F9",
+        "nav_active": "#FFFFFF",
+        "nav_active_fg": "#F97316",
         "nav_inactive": "transparent",
         "nav_inactive_fg": "#64748B",
         "input_bg": "#FFFFFF",
         "ok_soft": "#DCFCE7",
         "pending_soft": "#FEF3C7",
-        "tooltip_bg": "#1E293B",
+        "tooltip_bg": "#0F172A",
         "tooltip_fg": "#FFFFFF",
         "tooltip_border": "#F97316",
         "log_bg": "#FFFFFF",
-        "log_fg": "#1E293B",
+        "log_fg": "#0F172A",
     }
 
     style.theme_use("clam")
