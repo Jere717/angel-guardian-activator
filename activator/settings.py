@@ -1,10 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import logging
+import os
 from pathlib import Path
+import tempfile
 import json
 
 from activator.constants import DEFAULT_BASE_URL, DEFAULT_REFRESH_SECONDS, SETTINGS_PATH
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -26,6 +31,7 @@ class AppSettings:
     institution_name: str = "Escuela de Agrotécnica N° 717"
     institution_subtitle: str = "Sistema Táctico de Acreditación Escolar"
     school_max_years: int = 7
+    configuration_issues: list[str] = field(default_factory=list)
 
 
 def detect_low_hardware() -> bool:
@@ -61,39 +67,124 @@ def detect_low_hardware() -> bool:
 def load_settings() -> AppSettings:
     settings_path = Path(SETTINGS_PATH)
     data = {}
+    configuration_issues: list[str] = []
     if settings_path.exists():
         try:
             data = json.loads(settings_path.read_text(encoding="utf-8"))
-        except Exception:
+            if not isinstance(data, dict):
+                raise ValueError("El archivo de configuración debe contener un objeto JSON.")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            logger.warning("No se pudieron cargar los ajustes (%s).", type(exc).__name__)
+            configuration_issues.append(
+                "No se pudo leer settings.json. Corrige el JSON o restaura una copia válida; "
+                "se usarán valores predeterminados."
+            )
             data = {}
+
+    def read_bool(name: str, default: bool) -> bool:
+        value = data.get(name, default)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "yes", "y", "on"}:
+                return True
+            if normalized in {"0", "false", "no", "n", "off"}:
+                return False
+        configuration_issues.append(
+            f"El ajuste {name} no es un booleano válido; se usará el valor predeterminado."
+        )
+        return default
+
     default_low = detect_low_hardware()
     default_refresh = 30 if default_low else DEFAULT_REFRESH_SECONDS
+    try:
+        refresh_seconds = int(data.get("refresh_seconds", default_refresh))
+        if not 1 <= refresh_seconds <= 3600:
+            configuration_issues.append(
+                "refresh_seconds debe estar entre 1 y 3600; se usará el intervalo predeterminado."
+            )
+            refresh_seconds = default_refresh
+    except (TypeError, ValueError):
+        logger.warning("Intervalo de actualización inválido; se usa el valor predeterminado.")
+        configuration_issues.append(
+            "refresh_seconds no es un número válido; se usará el intervalo predeterminado."
+        )
+        refresh_seconds = default_refresh
+    try:
+        school_max_years = int(data.get("school_max_years", 7))
+        if not 1 <= school_max_years <= 12:
+            configuration_issues.append(
+                "school_max_years debe estar entre 1 y 12; se usará 7."
+            )
+            school_max_years = 7
+    except (TypeError, ValueError):
+        logger.warning("Configuración de ciclo escolar inválida; se usa el valor predeterminado.")
+        configuration_issues.append(
+            "school_max_years no es un número válido; se usará 7."
+        )
+        school_max_years = 7
+    auth_token = str(data.get("auth_token") or "")
+    if not auth_token.strip():
+        configuration_issues.append(
+            "No hay token de administración configurado; las operaciones protegidas pueden "
+            "ser rechazadas. Configura auth_token y el token correspondiente en el servidor."
+        )
     return AppSettings(
-        base_url=data.get("base_url", DEFAULT_BASE_URL),
-        auth_token=data.get("auth_token", ""),
-        auto_refresh=bool(data.get("auto_refresh", False)),
-        refresh_seconds=int(data.get("refresh_seconds", default_refresh)),
-        window_geometry=data.get("window_geometry", ""),
-        discovered_ip=data.get("discovered_ip", ""),
-        last_known_ip=data.get("last_known_ip", ""),
-        personal_maestros_url=data.get("personal_maestros_url", ""),
-        estudiantes_url=data.get("estudiantes_url", ""),
-        familias_url=data.get("familias_url", ""),
-        selected_server_profile=data.get("selected_server_profile", "personal_maestros"),
-        use_localhost_for_api=bool(data.get("use_localhost_for_api", False)),
-        server_qr_url=data.get("server_qr_url", ""),
-        low_resource_mode=bool(data.get("low_resource_mode", default_low)),
+        base_url=str(data.get("base_url") or DEFAULT_BASE_URL),
+        auth_token=auth_token,
+        auto_refresh=read_bool("auto_refresh", False),
+        refresh_seconds=refresh_seconds,
+        window_geometry=str(data.get("window_geometry") or ""),
+        discovered_ip=str(data.get("discovered_ip") or ""),
+        last_known_ip=str(data.get("last_known_ip") or ""),
+        personal_maestros_url=str(data.get("personal_maestros_url") or ""),
+        estudiantes_url=str(data.get("estudiantes_url") or ""),
+        familias_url=str(data.get("familias_url") or ""),
+        selected_server_profile=str(data.get("selected_server_profile") or "personal_maestros"),
+        use_localhost_for_api=read_bool("use_localhost_for_api", False),
+        server_qr_url=str(data.get("server_qr_url") or ""),
+        low_resource_mode=read_bool("low_resource_mode", default_low),
         institution_name=str(data.get("institution_name", "Escuela de Agrotécnica N° 717")),
         institution_subtitle=str(data.get("institution_subtitle", "Sistema Táctico de Acreditación Escolar")),
-        school_max_years=int(data.get("school_max_years", 7)),
+        school_max_years=school_max_years,
+        configuration_issues=configuration_issues,
     )
 
 
 def save_settings(settings: AppSettings) -> None:
-    import os
     settings_path = Path(SETTINGS_PATH)
     settings_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = settings_path.with_suffix(".tmp")
-    content = json.dumps(settings.__dict__, indent=2, ensure_ascii=True)
-    temp_path.write_text(content, encoding="utf-8")
-    os.replace(temp_path, settings_path)
+    persisted_settings = {
+        key: value
+        for key, value in settings.__dict__.items()
+        if key != "configuration_issues"
+    }
+    content = json.dumps(persisted_settings, indent=2, ensure_ascii=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{settings_path.name}.",
+        suffix=".tmp",
+        dir=settings_path.parent,
+        text=True,
+    )
+    temp_path = Path(temp_name)
+    try:
+        if os.name != "nt":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as settings_file:
+            settings_file.write(content)
+            settings_file.flush()
+            os.fsync(settings_file.fileno())
+        os.replace(temp_path, settings_path)
+        if os.name != "nt":
+            os.chmod(settings_path, 0o600)
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
+        raise

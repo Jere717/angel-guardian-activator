@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import qrcode
 from PIL import Image, ImageTk
@@ -28,13 +28,13 @@ def build_activation_qr_data(uid: str, code: str, expires_sec: int | float | Non
     if not clean_code:
         raise ValueError("Codigo vacio para QR de activacion.")
 
-    query = f"uid={clean_uid}&code={clean_code}"
+    params = [("uid", clean_uid), ("code", clean_code)]
     if expires_sec and int(expires_sec) > 0:
-        query += f"&expires={int(expires_sec)}"
+        params.append(("expires", str(int(expires_sec))))
 
     auto_flag = "1" if auto_approve else "0"
-    query += f"&auto_approve={auto_flag}"
-    return f"angelguardian://activate?{query}"
+    params.append(("auto_approve", auto_flag))
+    return f"angelguardian://activate?{urlencode(params)}"
 
 
 def build_qr_photo(qr_data: str, *, size: int = QR_SIZE) -> ImageTk.PhotoImage:

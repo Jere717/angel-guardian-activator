@@ -1,3 +1,5 @@
 requests
 qrcode
 pillow
+tzdata
+pystray

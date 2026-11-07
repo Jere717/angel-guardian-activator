@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import logging
-import tkinter as tk
 import platform
+from logging.handlers import RotatingFileHandler
+import sys
+import tkinter as tk
+from tkinter import messagebox
 
+from activator.constants import get_user_data_dir
 from activator.ui import ActivationProgramApp
 from activator.utils import get_local_ip
+
+logger = logging.getLogger(__name__)
 
 
 def _detect_environment() -> None:
@@ -14,6 +20,13 @@ def _detect_environment() -> None:
     os_version = platform.release()
     python_version = platform.python_version()
     local_ip = get_local_ip()
+    environment = (
+        f"Operating System: {os_name} {os_version}; Python: {python_version}; "
+        f"Local Network IP: {local_ip if local_ip else 'Unable to detect'}"
+    )
+    logger.info(environment)
+    if sys.stdout is None:
+        return
     
     print("\n" + "="*70)
     print("  Angel Guardian - User Activation Program")
@@ -25,7 +38,35 @@ def _detect_environment() -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
+    if getattr(sys, "frozen", False):
+        log_path = get_user_data_dir() / "logs" / "activator.log"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(
+                log_path,
+                maxBytes=1_000_000,
+                backupCount=3,
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror(
+                "No se puede iniciar el Activador",
+                f"No se pudo crear el registro de diagnóstico ({type(exc).__name__}). "
+                "Comprueba los permisos de la carpeta de datos local del usuario.",
+                parent=root,
+            )
+            root.destroy()
+            raise SystemExit(2) from None
+        logging.basicConfig(
+            level=logging.INFO,
+            format="[%(asctime)s] [%(levelname)s] %(name)s: %(message)s",
+            handlers=[handler],
+            force=True,
+        )
+    else:
+        logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
     
     # Show environment info at startup
     _detect_environment()

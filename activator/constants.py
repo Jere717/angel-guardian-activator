@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import sys
 
 APP_TITLE = "Angel Guardian - Activador de Usuarios"
@@ -22,7 +23,27 @@ def _resolve_base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-SETTINGS_PATH = _resolve_base_dir() / SETTINGS_FILE
+def get_user_data_dir() -> Path:
+    if sys.platform == "win32":
+        base = os.getenv("LOCALAPPDATA")
+        return (Path(base) if base else Path.home() / "AppData" / "Local") / "AngelGuardian" / "Activador"
+    base = os.getenv("XDG_DATA_HOME")
+    return (Path(base) if base else Path.home() / ".local" / "share") / "angel-guardian" / "activator"
+
+
+def _resolve_settings_path() -> Path:
+    override = os.getenv("AG_ACTIVATOR_SETTINGS_PATH")
+    if override:
+        return Path(override)
+    if getattr(sys, "frozen", False):
+        legacy_path = _resolve_base_dir() / SETTINGS_FILE
+        if legacy_path.exists():
+            return legacy_path
+        return get_user_data_dir() / SETTINGS_FILE
+    return _resolve_base_dir() / SETTINGS_FILE
+
+
+SETTINGS_PATH = _resolve_settings_path()
 
 # Field descriptions for detailed user view
 FIELD_DESCRIPTIONS = {
