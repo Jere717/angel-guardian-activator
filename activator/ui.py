@@ -2075,7 +2075,8 @@ class ActivationProgramApp:
             draw.text((30, 285), f"Modo de Ingreso: {method_desc}", fill=(186, 230, 253), font=font_text)
             draw.text((30, 310), f"Estado Verídico: {status}", fill=badge_color, font=font_bold)
 
-            qr_data = build_activation_qr_data(uid, code, auto_approve=auto_approve)
+            user_role = (user.get("role") or (self.role_var.get() if hasattr(self, "role_var") else "")).strip()
+            qr_data = build_activation_qr_data(uid, code, auto_approve=auto_approve, role=user_role)
             qr_builder = qrcode.QRCode(box_size=5, border=2)
             qr_builder.add_data(qr_data)
             qr_builder.make(fit=True)
@@ -2957,7 +2958,9 @@ class ActivationProgramApp:
                 if parsed_dt:
                     expires_epoch = parsed_dt.timestamp()
 
-            qr_data = build_activation_qr_data(uid, code, expires_sec=expires_epoch, auto_approve=auto_approve)
+            user_is_gat = bool(user.get("is_gatillador") or user.get("is_authorized"))
+            user_role = "gatillador" if user_is_gat else (user.get("role") or (self.role_var.get() if hasattr(self, "role_var") else "estudiante")).strip()
+            qr_data = build_activation_qr_data(uid, code, expires_sec=expires_epoch, auto_approve=auto_approve, role=user_role)
 
             self._current_auto_approve = auto_approve
             self.code_var.set(code)
@@ -3415,6 +3418,7 @@ class ActivationProgramApp:
         history_path = get_user_data_dir() / "code_history.json"
         temp_path = None
         try:
+            history_path.parent.mkdir(parents=True, exist_ok=True)
             fd, temp_name = tempfile.mkstemp(
                 prefix=f".{history_path.name}.",
                 suffix=".tmp",
@@ -3434,8 +3438,9 @@ class ActivationProgramApp:
             return True
         except (OSError, TypeError, ValueError) as exc:
             logger.error(
-                "No se pudo guardar el historial de credenciales (%s).",
+                "No se pudo guardar el historial de credenciales (%s): %s",
                 type(exc).__name__,
+                exc,
             )
             if temp_path is not None:
                 try:
@@ -3550,11 +3555,10 @@ class ActivationProgramApp:
             method = self._clean_legacy_visual_label(str(rec.get("method", "Instantáneo Nube")))
             status = self._clean_legacy_visual_label(str(rec.get("status", "Activo")))
 
-            # Si el usuario ya activó su dispositivo, actualizar los códigos activos a Consumido
-            if is_user_activated and status == "Activo":
+            # Mantener el estado real de cada código (Activo hasta ser consumido explícitamente)
+            if rec.get("consumed") or rec.get("used"):
                 status = "Consumido"
                 rec["status"] = status
-                history_updated = True
 
             item_id = self.user_codes_tree.insert("", "end", values=(created_at, code, expires_at, method, status))
 

@@ -19,7 +19,7 @@ def build_server_qr_data(base_url: str, *, fallback_ip: str = BEACON_FALLBACK_IP
     return f"AGSERVER:{fallback_ip}:{fallback_port}"
 
 
-def build_activation_qr_data(uid: str, code: str, expires_sec: int | float | None = None, auto_approve: bool = True) -> str:
+def build_activation_qr_data(uid: str, code: str, expires_sec: int | float | None = None, auto_approve: bool = True, role: str | None = None) -> str:
     clean_uid = str(uid or "").strip()
     clean_code = str(code or "").strip()
 
@@ -29,6 +29,8 @@ def build_activation_qr_data(uid: str, code: str, expires_sec: int | float | Non
         raise ValueError("Codigo vacio para QR de activacion.")
 
     params = [("uid", clean_uid), ("code", clean_code)]
+    if role and str(role).strip():
+        params.append(("role", str(role).strip()))
     if expires_sec and int(expires_sec) > 0:
         params.append(("expires", str(int(expires_sec))))
 
