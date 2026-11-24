@@ -70,9 +70,12 @@ def main() -> None:
     
     # Show environment info at startup
     _detect_environment()
-    
+
+    start_minimized = "--minimized" in sys.argv
     root = tk.Tk()
-    ActivationProgramApp(root)
+    app = ActivationProgramApp(root)
+    if start_minimized and getattr(app, "_system_tray", None) and app._system_tray.available:
+        root.withdraw()
     root.mainloop()
 
 

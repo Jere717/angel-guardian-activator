@@ -6,9 +6,16 @@ import tkinter as tk
 from collections.abc import Callable
 
 from PIL import Image, ImageDraw
-import pystray
 
 logger = logging.getLogger(__name__)
+
+pystray = None
+if sys.platform == "win32":
+    try:
+        import pystray
+    except Exception:
+        logger.warning("No se pudo importar pystray; la bandeja no estará disponible.", exc_info=True)
+        pystray = None
 
 
 class SystemTray:
@@ -24,15 +31,15 @@ class SystemTray:
         self.root = root
         self._icon: pystray.Icon | None = None
         self._ready = False
-        if sys.platform != "win32":
+        if sys.platform != "win32" or pystray is None:
             logger.info("La bandeja está habilitada solo en Windows 10/11.")
             return
         menu = pystray.Menu(
-            pystray.MenuItem("Abrir Activador", self._dispatch(on_open), default=True),
-            pystray.MenuItem("Actualizar usuarios", self._dispatch(on_refresh)),
-            pystray.MenuItem("Estado de conexión", self._dispatch(on_connection_status)),
+            pystray.MenuItem("🎛️ Abrir Programa Activador", self._dispatch(on_open), default=True),
+            pystray.MenuItem("👥 Actualizar Padrón de Usuarios", self._dispatch(on_refresh)),
+            pystray.MenuItem("🌐 Verificar Conexión con Servidor", self._dispatch(on_connection_status)),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Salir...", self._dispatch(on_exit)),
+            pystray.MenuItem("🚪 Salir del Activador", self._dispatch(on_exit)),
         )
         try:
             self._icon = pystray.Icon(

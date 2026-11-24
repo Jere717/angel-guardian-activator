@@ -3,3 +3,5 @@ qrcode
 pillow
 tzdata
 pystray
+sqlalchemy
+psycopg2-binary

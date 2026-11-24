@@ -331,6 +331,8 @@ class ActivationProgramApp:
         self.role_var = tk.StringVar(value="estudiante")
         self.rank_var = tk.StringVar(value="Maestro")
         self.search_var = tk.StringVar()
+        self.user_count_var = tk.StringVar(value="Cargando usuarios...")
+        self.audit_current_page = 1
         self.search_field_var = tk.StringVar(value="Todos")
         self.filter_var = tk.StringVar(value="Todos")
         self.role_filter_var = tk.StringVar(value="Todos")
@@ -348,6 +350,8 @@ class ActivationProgramApp:
         self.school_max_years_var = tk.StringVar(value=str(getattr(self._settings, "school_max_years", 7)))
 
         self.code_var = tk.StringVar(value="-")
+        self.selected_note_var = tk.StringVar(value="-")
+        self.selected_note_updated_var = tk.StringVar(value="-")
         self.expires_var = tk.StringVar(value="-")
         self.qr_data_var = tk.StringVar(value="-")
         self.server_qr_data_var = tk.StringVar(value=build_server_qr_data(starting_url))
@@ -737,12 +741,74 @@ class ActivationProgramApp:
         self.activation_rank_combo.pack(fill="x", pady=(2, 0))
         self.activation_f_grade.grid(row=4, column=0, sticky="ew", pady=(0, 8))
 
+        # --- PANEL INLINE DE VINCULACIÓN DE HIJOS AL CREAR UN FAMILIAR ---
+        self.activation_f_family_links = ttk.Frame(self.activation_create_form, style="Subtle.TFrame", padding=6)
+        ttk.Label(self.activation_f_family_links, text="👨‍👩‍👧 Vinculación Rápida de Hijos / Estudiantes:", style="Muted.TLabel", font=("JetBrains Mono", 8, "bold")).pack(anchor="w", pady=(0, 4))
+
+        child_pick_row = ttk.Frame(self.activation_f_family_links, style="Subtle.TFrame")
+        child_pick_row.pack(fill="x", pady=(0, 4))
+
+        ttk.Label(child_pick_row, text="Curso:", style="Muted.TLabel").pack(side="left", padx=(0, 2))
+        self.create_child_grade_var = tk.StringVar(value="Todos")
+        create_child_grade_combo = ttk.Combobox(
+            child_pick_row,
+            textvariable=self.create_child_grade_var,
+            values=["Todos", "1A", "2A", "3A", "4A", "5A", "6A", "7A"],
+            state="readonly",
+            width=7
+        )
+        create_child_grade_combo.pack(side="left", padx=(0, 6))
+        create_child_grade_combo.bind("<<ComboboxSelected>>", lambda _e: self._refresh_create_child_candidates())
+
+        self.create_child_pick_var = tk.StringVar()
+        self.create_child_combo = ttk.Combobox(child_pick_row, textvariable=self.create_child_pick_var, width=20)
+        self.create_child_combo.pack(side="left", padx=(0, 6), fill="x", expand=True)
+
+        self._pending_children_ids = []
+
+        def _add_pending_child():
+            raw_val = self.create_child_pick_var.get().strip()
+            if not raw_val:
+                return
+            val = raw_val
+            if raw_val.startswith("[") and "]" in raw_val:
+                val = raw_val[1:raw_val.index("]")].strip()
+            if val and val != "-" and val not in self._pending_children_ids:
+                self._pending_children_ids.append(val)
+                self.create_child_pick_var.set("")
+                if hasattr(self, "lbl_pending_children"):
+                    self.lbl_pending_children.config(text=f"Hijos a vincular: {len(self._pending_children_ids)} seleccionados ({', '.join(self._pending_children_ids)})")
+
+        ttk.Button(child_pick_row, text="➕ Añadir", style="Accent.TButton", command=_add_pending_child).pack(side="left")
+
+        self.lbl_pending_children = ttk.Label(self.activation_f_family_links, text="Sin hijos seleccionados para vincular", style="Muted.TLabel")
+        self.lbl_pending_children.pack(anchor="w", pady=(2, 4))
+
+        self.activation_f_family_links.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        self.activation_f_family_links.grid_remove()
+
+        self.dni_warning_lbl = ttk.Label(self.activation_create_form, text="", style="Muted.TLabel")
+        self.dni_warning_lbl.grid(row=5, column=0, columnspan=2, sticky="w", pady=(2, 6))
+
+        btn_box = ttk.Frame(self.activation_create_form, style="Subtle.TFrame")
+        btn_box.grid(row=6, column=0, columnspan=2, sticky="ew")
+        btn_box.columnconfigure(0, weight=1)
+        btn_box.columnconfigure(1, weight=1)
+
         ttk.Button(
-            self.activation_create_form,
-            text="Crear y seleccionar usuario",
-            style="Accent.TButton",
+            btn_box,
+            text="Crear Usuario",
+            style="Ghost.TButton",
             command=self._create_user,
-        ).grid(row=5, column=0, columnspan=2, sticky="ew")
+        ).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+
+        ttk.Button(
+            btn_box,
+            text="⚡ Crear y Generar QR",
+            style="Accent.TButton",
+            command=self._create_and_activate_user,
+        ).grid(row=0, column=1, sticky="ew", padx=(3, 0))
+
         self.activation_create_form.grid_remove()
 
         self.activation_credential_card = ttk.Frame(self.activation_workspace, padding=14, style="Panel.TFrame")
@@ -1132,6 +1198,18 @@ class ActivationProgramApp:
             command=self._manual_connection_refresh,
         ).pack(side="right")
 
+        # Smart Filters para Gatilladores
+        gat_filter_frame = ttk.Frame(list_card, style="Panel.TFrame")
+        gat_filter_frame.pack(fill="x", pady=(0, 6))
+
+        self.gat_search_var = tk.StringVar()
+        ttk.Entry(gat_filter_frame, textvariable=self.gat_search_var, width=18).pack(side="left", padx=(0, 6))
+        self.gat_search_var.trace_add("write", lambda *_: self._render_user_list())
+
+        ttk.Button(gat_filter_frame, text="🟢 Habilitados", style="Ghost.TButton", command=lambda: [self.filter_var.set("Activados"), self._render_user_list()]).pack(side="left", padx=2)
+        ttk.Button(gat_filter_frame, text="👑 Directivos", style="Ghost.TButton", command=lambda: [self.role_filter_var.set("Personal"), self._render_user_list()]).pack(side="left", padx=2)
+        ttk.Button(gat_filter_frame, text="👥 Todos", style="Ghost.TButton", command=lambda: [self.filter_var.set("Todos"), self.role_filter_var.set("Todos"), self._render_user_list()]).pack(side="left", padx=2)
+
         columns = ("id", "name", "rank", "role", "emission_status", "device", "last_activity")
         headers = {
             "id": "ID", "name": "Nombre y Apellido", "rank": "Cargo", "role": "Rol",
@@ -1374,44 +1452,64 @@ class ActivationProgramApp:
             row=1, column=0, columnspan=6, sticky="w", pady=(0, 8)
         )
 
-        search_frame = ttk.Frame(parent, style="Toolbar.TFrame")
-        search_frame.grid(row=2, column=0, columnspan=6, sticky="ew")
-        filters_row = ttk.Frame(search_frame, style="Toolbar.TFrame")
-        filters_row.pack(fill="x")
-        ttk.Entry(filters_row, textvariable=self.search_var, width=24).pack(side="left")
-        ttk.Label(filters_row, text="Campo", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+        search_frame = ttk.Frame(parent, padding=10, style="Panel.TFrame")
+        search_frame.grid(row=2, column=0, columnspan=6, sticky="ew", pady=(0, 10))
+
+        # FILA 1: BUSCADOR + SELECTORES + SMART CHIPS
+        row1 = ttk.Frame(search_frame, style="Panel.TFrame")
+        row1.pack(fill="x", pady=(0, 8))
+
+        self.search_entry = ttk.Entry(row1, textvariable=self.search_var, width=22)
+        self.search_entry.pack(side="left", padx=(0, 6))
+
+        ttk.Label(row1, text="Campo", style="Muted.TLabel").pack(side="left", padx=(4, 2))
         ttk.Combobox(
-            filters_row,
+            row1,
             textvariable=self.search_field_var,
             values=["Todos", "UID", "DNI", "Nombre", "Apellido", "Rol", "ID", "Dispositivos", "Año"],
             state="readonly",
-            width=11,
-        ).pack(side="left")
-        ttk.Label(filters_row, text="Estado", style="Muted.TLabel").pack(side="left", padx=(8, 4))
+            width=10,
+        ).pack(side="left", padx=(0, 6))
+
+        ttk.Label(row1, text="Rol", style="Muted.TLabel").pack(side="left", padx=(4, 2))
         ttk.Combobox(
-            filters_row,
-            textvariable=self.filter_var,
-            values=["Todos", "Activados", "Pendientes"],
-            state="readonly",
-            width=11,
-        ).pack(side="left")
-        ttk.Label(filters_row, text="Rol", style="Muted.TLabel").pack(side="left", padx=(8, 4))
-        ttk.Combobox(
-            filters_row,
+            row1,
             textvariable=self.role_filter_var,
             values=["Todos", "Estudiantes", "Personal", "Familias"],
             state="readonly",
-            width=11,
-        ).pack(side="left")
-        list_actions = ttk.Frame(search_frame, style="Toolbar.TFrame")
-        list_actions.pack(fill="x", pady=(6, 0))
-        self.refresh_btn = ttk.Button(list_actions, text="Actualizar lista", style="Ghost.TButton", command=self._refresh_all)
+            width=10,
+        ).pack(side="left", padx=(0, 10))
+
+        # Divisor vertical tenue
+        sep = ttk.Separator(row1, orient="vertical")
+        sep.pack(side="left", fill="y", padx=8)
+
+        # Smart Chips de Filtro Rápido
+        ttk.Button(row1, text="⚠️ Sin Tutor", style="Ghost.TButton", command=lambda: [self.filter_var.set("⚠️ Estudiantes Sin Tutor"), self.role_filter_var.set("Estudiantes"), self._render_user_list()]).pack(side="left", padx=2)
+        ttk.Button(row1, text="🔴 Pendientes", style="Ghost.TButton", command=lambda: [self.filter_var.set("Pendientes"), self._render_user_list()]).pack(side="left", padx=2)
+        ttk.Button(row1, text="🟢 Activados", style="Ghost.TButton", command=lambda: [self.filter_var.set("Activados"), self._render_user_list()]).pack(side="left", padx=2)
+        ttk.Button(row1, text="👥 Todos", style="Ghost.TButton", command=lambda: [self.filter_var.set("Todos"), self.role_filter_var.set("Todos"), self.search_var.set(""), self._render_user_list()]).pack(side="left", padx=2)
+
+        # FILA 2: ACCIONES MASIVAS Y CONTADOR DE COINCIDENCIAS
+        row2 = ttk.Frame(search_frame, style="Panel.TFrame")
+        row2.pack(fill="x")
+
+        self.refresh_btn = ttk.Button(row2, text="🔄 Sincronizar", style="Ghost.TButton", command=self._refresh_all)
         self.refresh_btn.pack(side="left")
-        ttk.Button(list_actions, text="Padrón CSV", style="Ghost.TButton", command=self._export_users_csv).pack(
+        self._tooltip_manager.bind(self.refresh_btn, "Descarga la lista más reciente de usuarios cargados o creados en el servidor")
+
+        ttk.Button(row2, text="📥 Padrón CSV", style="Ghost.TButton", command=self._export_users_csv).pack(
             side="left", padx=(6, 0)
         )
-        ttk.Button(list_actions, text="Promoción Masiva", style="Accent.TButton", command=self._bulk_promote_grades).pack(
+        ttk.Button(row2, text="🖨️ QRs en Lote", style="Ghost.TButton", command=self._bulk_generate_qrs_by_grade).pack(
             side="left", padx=(6, 0)
+        )
+        ttk.Button(row2, text="📈 Promoción Masiva", style="Accent.TButton", command=self._bulk_promote_grades).pack(
+            side="left", padx=(6, 0)
+        )
+
+        ttk.Label(row2, textvariable=self.user_count_var, style="Muted.TLabel", font=("JetBrains Mono", 9, "bold")).pack(
+            side="right", padx=(8, 0)
         )
 
         columns = (
@@ -1432,17 +1530,21 @@ class ActivationProgramApp:
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="extended")
-        self.tree.heading("user_id", text="ID")
-        self.tree.heading("uid", text="UID")
-        self.tree.heading("first_name", text="Nombre")
-        self.tree.heading("last_name", text="Apellido")
-        self.tree.heading("rank", text="Cargo")
-        self.tree.heading("role", text="Rol")
-        self.tree.heading("is_gatillador", text="Gatillador")
-        self.tree.heading("initial_grade", text="Año inicial")
-        self.tree.heading("activated", text="Activado")
-        self.tree.heading("device_count", text="Dispositivos")
-        self.tree.heading("activated_at", text="Fecha activacion")
+
+        for col, text in [
+            ("user_id", "ID ⇅"),
+            ("uid", "UID ⇅"),
+            ("first_name", "Nombre ⇅"),
+            ("last_name", "Apellido ⇅"),
+            ("rank", "Cargo ⇅"),
+            ("role", "Rol ⇅"),
+            ("is_gatillador", "Gatillador ⇅"),
+            ("initial_grade", "Año inicial ⇅"),
+            ("activated", "Activado ⇅"),
+            ("device_count", "Dispositivos ⇅"),
+            ("activated_at", "Fecha activacion ⇅")
+        ]:
+            self.tree.heading(col, text=text, command=lambda _c=col: self._sort_tree_column(self.tree, _c, False))
 
         self.tree.column("user_id", width=50, anchor="center")
         self.tree.column("uid", width=200, anchor="w")
@@ -1788,6 +1890,58 @@ class ActivationProgramApp:
         )
         self.details_export_card_btn.grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(6, 0))
 
+        # --- SUBSECCIÓN INTEGRADA DE VINCULACIÓN FAMILIAR Y ADVERTENCIA ---
+        family_card = ttk.Frame(parent, padding=12, style="Panel.TFrame")
+        family_card.pack(fill="x", pady=(10, 0))
+        self.details_family_card = family_card
+
+        lbl_fam_hdr = ttk.Label(family_card, text="👨‍👩‍👧 Personas Vinculadas (Familiares / Hijos)", style="Section.TLabel")
+        lbl_fam_hdr.pack(anchor="w")
+
+        self.details_family_badge_var = tk.StringVar(value="-")
+        lbl_fam_badge = ttk.Label(family_card, textvariable=self.details_family_badge_var, font=self.fonts["body_bold"])
+        lbl_fam_badge.pack(anchor="w", pady=(2, 6))
+
+        self.details_family_tree = ttk.Treeview(family_card, columns=("id", "dni", "name", "role", "status"), show="headings", height=3)
+        self.details_family_tree.heading("id", text="ID")
+        self.details_family_tree.heading("dni", text="DNI")
+        self.details_family_tree.heading("name", text="Persona Vinculada")
+        self.details_family_tree.heading("role", text="Rol")
+        self.details_family_tree.heading("status", text="Estado")
+        self.details_family_tree.column("id", width=35, anchor="center")
+        self.details_family_tree.column("dni", width=80, anchor="center")
+        self.details_family_tree.column("name", width=180, anchor="w")
+        self.details_family_tree.column("role", width=80, anchor="center")
+        self.details_family_tree.column("status", width=80, anchor="center")
+        self.details_family_tree.pack(fill="x", expand=True, pady=(0, 6))
+
+        fam_btn_bar = ttk.Frame(family_card)
+        fam_btn_bar.pack(fill="x")
+
+        self.fam_grade_lbl = ttk.Label(fam_btn_bar, text="Curso:", style="Muted.TLabel")
+        self.fam_grade_lbl.pack(side="left", padx=(0, 2))
+        self.fam_grade_filter_var = tk.StringVar(value="Todos")
+        self.fam_grade_combo = ttk.Combobox(
+            fam_btn_bar,
+            textvariable=self.fam_grade_filter_var,
+            values=["Todos", "1A", "2A", "3A", "4A", "5A", "6A", "7A"],
+            state="readonly",
+            width=7
+        )
+        self.fam_grade_combo.pack(side="left", padx=(0, 6))
+        self.fam_grade_combo.bind("<<ComboboxSelected>>", lambda _e: self._filter_details_candidates_live())
+
+        self.details_fam_input_var = tk.StringVar()
+        self.details_candidate_combo = ttk.Combobox(fam_btn_bar, textvariable=self.details_fam_input_var, width=28)
+        self.details_candidate_combo.pack(side="left", padx=(0, 6))
+        self.details_candidate_combo.bind("<KeyRelease>", lambda _e: self._filter_details_candidates_live())
+
+        btn_add_fam = ttk.Button(fam_btn_bar, text="➕ Vincular Candidato/DNI", style="Accent.TButton", command=self._add_detail_family_link)
+        btn_add_fam.pack(side="left", padx=(0, 6))
+
+        btn_del_fam = ttk.Button(fam_btn_bar, text="🗑️ Desvincular", style="Ghost.TButton", command=self._remove_detail_family_link)
+        btn_del_fam.pack(side="left")
+
         ttk.Frame(parent, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
         ttk.Label(parent, text="Código / QR de Activación de Usuario", style="PageSection.TLabel").pack(anchor="w")
@@ -1863,6 +2017,15 @@ class ActivationProgramApp:
         btn_copy_hist_wa.pack(side="left", padx=(0, 4))
         self._tooltip_manager.bind(btn_copy_hist_wa, "Copia la guía completa para WhatsApp con Enlace Mágico, UID y este Código de la tabla.")
 
+        btn_load_qr = ttk.Button(
+            codes_actions,
+            text="🔄 Cargar QR Seleccionado",
+            style="Accent.TButton",
+            command=self._reload_qr_from_history
+        )
+        btn_load_qr.pack(side="left", padx=(0, 4))
+        self._tooltip_manager.bind(btn_load_qr, "Re-despliega en el panel superior el QR y código activo seleccionado para escanearlo.")
+
         btn_copy_hist_code = ttk.Button(
             codes_actions,
             text="Copiar Código",
@@ -1923,6 +2086,7 @@ class ActivationProgramApp:
         self.user_codes_tree.grid(row=0, column=0, sticky="nsew")
         sb_codes.grid(row=0, column=1, sticky="ns")
         sb_codes_x.grid(row=1, column=0, sticky="ew")
+        self.user_codes_tree.bind("<Double-1>", lambda _e: self._reload_qr_from_history())
 
     def _export_accreditation_card_from_history(self) -> None:
         if not hasattr(self, "user_codes_tree"):
@@ -2110,6 +2274,34 @@ class ActivationProgramApp:
             messagebox.showwarning("Sin Usuarios", "No hay usuarios cargados en la lista para exportar.")
             return
 
+        # Aplicar filtro de alcance activo
+        role_filter = self.role_filter_var.get()
+        filter_mode = self.filter_var.get()
+        search_query = self.search_var.get().strip().lower()
+
+        export_list = []
+        for u in self._users.values():
+            user_role = (u.get("role") or "").lower()
+            activated = bool(u.get("activated"))
+            if role_filter == "Estudiantes" and user_role != "estudiante":
+                continue
+            if role_filter == "Personal" and user_role != "personal":
+                continue
+            if role_filter == "Familias" and user_role not in ("familia", "familiar", "familias"):
+                continue
+            if filter_mode == "Activados" and not activated:
+                continue
+            if filter_mode == "Pendientes" and activated:
+                continue
+            if search_query:
+                haystack = f"{u.get('dni','')} {u.get('first_name','')} {u.get('last_name','')} {u.get('initial_grade','')}".lower()
+                if search_query not in haystack:
+                    continue
+            export_list.append(u)
+
+        if not export_list:
+            export_list = list(self._users.values())
+
         from datetime import datetime
         date_str = datetime.now().strftime("%Y-%m-%d_%H%M%S")
         default_file = f"padron_usuarios_angel_guardian_{date_str}.csv"
@@ -2127,7 +2319,7 @@ class ActivationProgramApp:
             with open(dest_path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
                 writer.writerow(["ID", "DNI", "Nombre", "Apellido", "Cargo / Rank", "Rol", "Es Gatillador", "Año Inicial", "Activado", "Dispositivos", "Fecha Activacion", "UID"])
-                for u in self._users.values():
+                for u in export_list:
                     writer.writerow([
                         u.get("user_id", "-"),
                         u.get("dni", "-"),
@@ -2142,7 +2334,7 @@ class ActivationProgramApp:
                         self._format_timestamp_local(u.get("activated_at")),
                         u.get("uid", "-")
                     ])
-            messagebox.showinfo("Exportación Completada", f"Padrón de usuarios exportado exitosamente a:\n{dest_path}")
+            messagebox.showinfo("Exportación Completada", f"Padrón de {len(export_list)} usuarios exportado exitosamente a:\n{dest_path}")
         except Exception as e:
             messagebox.showerror("Error de Exportación", f"No se pudo guardar el archivo CSV: {e}")
 
@@ -2302,6 +2494,7 @@ class ActivationProgramApp:
         self.search_field_var.trace_add("write", lambda *_: self._render_user_list())
         self.filter_var.trace_add("write", lambda *_: self._render_user_list())
         self.role_filter_var.trace_add("write", lambda *_: self._render_user_list())
+        self.dni_var.trace_add("write", self._check_dni_live)
         self.activation_search_var.trace_add("write", lambda *_: self._refresh_activation_user_options())
         self.code_var.trace_add("write", lambda *_: self._refresh_activation_link())
         self.selected_uid_var.trace_add("write", lambda *_: self._refresh_activation_link())
@@ -2320,6 +2513,7 @@ class ActivationProgramApp:
         self.root.bind("<Control-F>", lambda _e: self._focus_activation_search())
         self.root.bind("<Control-r>", lambda _e: self._refresh_all())
         self.root.bind("<Control-R>", lambda _e: self._refresh_all())
+        self.root.bind("<F5>", lambda _e: self._refresh_all())
 
         self._system_tray = SystemTray(
             self.root,
@@ -2329,6 +2523,153 @@ class ActivationProgramApp:
             on_exit=self._confirm_exit_from_tray,
         )
         self.root.protocol("WM_DELETE_WINDOW", self._hide_to_tray)
+
+    def _bulk_generate_qrs_by_grade(self) -> None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("🖨️ Generación de Carnets QR en Lote")
+        dialog.geometry("480x420")
+        dialog.resizable(False, False)
+        dialog.configure(background=self.colors["bg"])
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        frame = ttk.Frame(dialog, padding=18, style="App.TFrame")
+        frame.pack(fill="both", expand=True)
+
+        ttk.Label(frame, text="🖨️ Generación de Carnets QR en Lote", font=self.fonts["section"]).pack(anchor="w", pady=(0, 4))
+        ttk.Label(frame, text="Exporta credenciales QR monouso filtradas por curso, cargo o estado de activación.", style="Muted.TLabel", wraplength=440).pack(anchor="w", pady=(0, 12))
+
+        # 1. Filtro por Alcance (Curso/Cargo)
+        ttk.Label(frame, text="Filtrar Alcance por Curso o Cargo:", style="Muted.TLabel").pack(anchor="w", pady=(4, 2))
+        group_var = tk.StringVar(value="Todos los Estudiantes")
+        group_combo = ttk.Combobox(
+            frame,
+            textvariable=group_var,
+            values=[
+                "Todos los Estudiantes",
+                "Estudiantes - 1° Año",
+                "Estudiantes - 2° Año",
+                "Estudiantes - 3° Año",
+                "Estudiantes - 4° Año",
+                "Estudiantes - 5° Año",
+                "Estudiantes - 6° Año",
+                "Estudiantes - 7° Año",
+                "Personal / Docentes",
+                "Familias / Tutores",
+                "Todos los Usuarios"
+            ],
+            state="readonly",
+        )
+        group_combo.pack(fill="x", pady=(0, 10))
+
+        # 2. Filtro por Estado de Activación
+        ttk.Label(frame, text="Filtrar por Estado de Cuenta:", style="Muted.TLabel").pack(anchor="w", pady=(4, 2))
+        status_var = tk.StringVar(value="Solo Pendientes de Activar")
+        status_combo = ttk.Combobox(
+            frame,
+            textvariable=status_var,
+            values=["Solo Pendientes de Activar", "Todas las Cuentas"],
+            state="readonly",
+        )
+        status_combo.pack(fill="x", pady=(0, 10))
+
+        # 3. Validez / Expiración (TTL) del QR
+        ttk.Label(frame, text="Validez / Expiración de Credenciales (TTL):", style="Muted.TLabel").pack(anchor="w", pady=(4, 2))
+        ttl_var = tk.StringVar(value="24 Horas")
+        ttl_combo = ttk.Combobox(
+            frame,
+            textvariable=ttl_var,
+            values=["15 Minutos", "30 Minutos", "1 Hora", "24 Horas", "7 Días", "Sin Expiración"],
+            state="readonly",
+        )
+        ttl_combo.pack(fill="x", pady=(0, 10))
+
+        # 4. Auto-aprobar en Nube
+        auto_approve_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(frame, text="Auto-aprobar en la nube al escanear", variable=auto_approve_var).pack(anchor="w", pady=(0, 12))
+
+        def _execute_bulk_export():
+            grp = group_var.get()
+            st_filter = status_var.get()
+            ttl_txt = ttl_var.get()
+            auto_app = auto_approve_var.get()
+
+            # Parse TTL
+            ttl_seconds = 86400
+            if ttl_txt == "15 Minutos": ttl_seconds = 900
+            elif ttl_txt == "30 Minutos": ttl_seconds = 1800
+            elif ttl_txt == "1 Hora": ttl_seconds = 3600
+            elif ttl_txt == "24 Horas": ttl_seconds = 86400
+            elif ttl_txt == "7 Días": ttl_seconds = 604800
+            elif ttl_txt == "Sin Expiración": ttl_seconds = 0
+
+            # Filter candidates
+            candidates = list(self._users.values())
+            if grp.startswith("Estudiantes - "):
+                year_num = grp.split("-")[1].strip().replace("° Año", "").replace(" Año", "")
+                candidates = [u for u in candidates if u.get("role") == "estudiante" and str(u.get("initial_grade") or "").startswith(year_num)]
+            elif grp == "Todos los Estudiantes":
+                candidates = [u for u in candidates if u.get("role") == "estudiante"]
+            elif grp == "Personal / Docentes":
+                candidates = [u for u in candidates if u.get("role") == "personal"]
+            elif grp == "Familias / Tutores":
+                candidates = [u for u in candidates if u.get("role") in ("familiar", "familias", "familia")]
+
+            if st_filter == "Solo Pendientes de Activar":
+                candidates = [u for u in candidates if not u.get("activated")]
+
+            if not candidates:
+                messagebox.showwarning("Sin Usuarios", "No se encontraron usuarios que coincidan con los filtros seleccionados.", parent=dialog)
+                return
+
+            dest_dir = filedialog.askdirectory(title="Seleccionar carpeta destino para Carnets QR", parent=dialog)
+            if not dest_dir:
+                return
+
+            count = 0
+            from activator.qr import build_activation_qr_data
+            import qrcode
+            from datetime import datetime
+            now_str = datetime.now().strftime("%d/%m/%Y %H:%M hs")
+            exp_display = ttl_txt
+            method_label = "Instantáneo Nube" if auto_app else "Servidor Escolar"
+            auto_flag = "1" if auto_app else "0"
+
+            for u in candidates:
+                uid = u.get("uid") or f"USER-{u.get('user_id')}"
+                code = u.get("activation_code") or f"ACT-{u.get('user_id')}"
+                role = u.get("role") or "estudiante"
+                name = f"{u.get('first_name', '')}_{u.get('last_name', '')}".strip("_").replace(" ", "_")
+                qr_data = build_activation_qr_data(uid, code, expires_sec=ttl_seconds, auto_approve=auto_app, role=role)
+
+                img_path = Path(dest_dir) / f"Carnet_QR_{name}_{u.get('user_id')}.png"
+                qr = qrcode.QRCode(border=2)
+                qr.add_data(qr_data)
+                qr.make(fit=True)
+                img = qr.make_image(fill_color="black", back_color="white")
+                img.save(str(img_path))
+
+                if uid not in self._user_code_history:
+                    self._user_code_history[uid] = []
+                self._user_code_history[uid].append({
+                    "created_at": now_str,
+                    "code": code,
+                    "expires_at": exp_display,
+                    "method": method_label,
+                    "auto_approve": auto_flag,
+                    "status": "Activo (Generado en Lote)"
+                })
+                count += 1
+
+            self._save_user_code_history_file()
+
+            dialog.destroy()
+            messagebox.showinfo("Éxito", f"Se exportaron exitosamente {count} Carnets QR en:\n{dest_dir}")
+
+        btn_box = ttk.Frame(frame)
+        btn_box.pack(fill="x", side="bottom")
+        ttk.Button(btn_box, text="🖨️ EXPORTAR QRS EN LOTE", style="Accent.TButton", command=_execute_bulk_export).pack(side="right", padx=(8, 0))
+        ttk.Button(btn_box, text="Cancelar", style="Ghost.TButton", command=dialog.destroy).pack(side="right")
 
     def _focus_activation_create(self) -> None:
         self._show_view("home")
@@ -2340,10 +2681,41 @@ class ActivationProgramApp:
         self._show_view("home")
         self.activation_search_entry.focus_set()
 
+    def _refresh_create_child_candidates(self) -> None:
+        if not hasattr(self, "create_child_combo"):
+            return
+        filter_grade = getattr(self, "create_child_grade_var", None) and self.create_child_grade_var.get()
+        candidates = []
+        for u in self._users.values():
+            if str(u.get("role") or "").lower() == "estudiante":
+                u_grade = str(u.get("initial_grade") or "").strip()
+                if filter_grade and filter_grade != "Todos" and not u_grade.startswith(filter_grade.replace("° Año", "").replace(" Año", "")):
+                    continue
+                dni_val = u.get("dni")
+                dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
+                name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+                grade_str = u.get("initial_grade") or ""
+                candidates.append(f"[{dni_str}] {name_str} ({grade_str})")
+
+        sorted_candidates = sorted(candidates)
+        if len(sorted_candidates) > 50:
+            sorted_candidates = sorted_candidates[:50] + [f"⚠️ Mostrando 50 de {len(sorted_candidates)} estudiantes (refine el filtro)"]
+
+        self.create_child_combo["values"] = sorted_candidates
+
+
     def _toggle_grade_field(self) -> None:
         role = self.role_var.get().strip().lower()
         is_student = role == "estudiante"
         is_personal = role == "personal"
+        is_family = role in ("familiar", "familias", "familia")
+
+        if is_family and hasattr(self, "activation_f_family_links"):
+            self.activation_f_family_links.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+            self._refresh_create_child_candidates()
+        elif hasattr(self, "activation_f_family_links"):
+            self.activation_f_family_links.grid_remove()
+
         field_sets = (
             (
                 getattr(self, "f_grade", None),
@@ -2737,6 +3109,44 @@ class ActivationProgramApp:
         if show_error:
             messagebox.showerror("Error", error_msg)
 
+    def _get_db_session(self):
+        try:
+            from app.database import SessionLocal
+            return SessionLocal()
+        except Exception:
+            try:
+                from sqlalchemy import create_engine
+                from sqlalchemy.orm import sessionmaker
+                db_url = getattr(self._settings, "database_url", "") or "postgresql://angel_guardian_user:angel_guardian_password@localhost:5432/angel_guardian"
+                engine = create_engine(db_url, pool_pre_ping=True)
+                Session = sessionmaker(bind=engine)
+                return Session()
+            except Exception:
+                return None
+
+    def _sort_tree_column(self, tree: ttk.Treeview, col: str, reverse: bool = False) -> None:
+        if not hasattr(self, "_tree_sort_states"):
+            self._tree_sort_states = {}
+        self._tree_sort_states[tree] = {"column": col, "reverse": reverse}
+
+        l = [(tree.set(k, col), k) for k in tree.get_children('')]
+        try:
+            l.sort(key=lambda t: float(t[0].replace("%", "").strip()), reverse=reverse)
+        except ValueError:
+            l.sort(key=lambda t: t[0].lower(), reverse=reverse)
+
+        for index, (val, k) in enumerate(l):
+            tree.move(k, '', index)
+
+        tree.heading(col, command=lambda _c=col: self._sort_tree_column(tree, _c, not reverse))
+
+    def _reapply_sort_state(self, tree: ttk.Treeview) -> None:
+        if not hasattr(self, "_tree_sort_states"):
+            return
+        state = self._tree_sort_states.get(tree)
+        if state:
+            self._sort_tree_column(tree, state["column"], state["reverse"])
+
     def _set_buttons_state(self, state: str) -> None:
         button_list = [
             getattr(self, "refresh_btn", None),
@@ -2852,9 +3262,101 @@ class ActivationProgramApp:
             self.last_name_var.set("")
             self.grade_var.set("")
             self._last_selected_user_id = user_id
+            if getattr(self, "_pending_children_ids", None) and user_id:
+                pending_ids = list(self._pending_children_ids)
+                self._pending_children_ids.clear()
+                if hasattr(self, "lbl_pending_children"):
+                    self.lbl_pending_children.config(text="Sin hijos seleccionados para vincular")
+                try:
+                    self.api.add_family_links(user_id, pending_ids)
+                except Exception:
+                    db_s = self._get_db_session()
+                    if db_s:
+                        try:
+                            from app import crud
+                            crud.link_family_student_by_identifiers(db_s, user_id, pending_ids)
+                        finally:
+                            db_s.close()
             self._refresh_user(user_id)
 
         self._run_task("Creando usuario", task, on_success)
+
+    def _create_and_activate_user(self) -> None:
+        dni = self.dni_var.get().strip()
+        first_name = self.first_name_var.get().strip()
+        last_name = self.last_name_var.get().strip()
+        role = self.role_var.get().strip()
+        grade = _parse_grade(self.grade_var.get())
+
+        if not dni or not first_name or not last_name:
+            messagebox.showwarning("Datos requeridos", "Completa DNI, nombre y apellido.")
+            return
+        if role == "estudiante" and grade is None:
+            messagebox.showwarning("Año requerido", "Complete el curso del estudiante (Máx 3 caracteres, ej: 6A).")
+            return
+
+        rank = self.rank_var.get() if role == "personal" else None
+
+        def task():
+            payload = {
+                "dni": dni,
+                "first_name": first_name,
+                "last_name": last_name,
+                "role": role,
+                "initial_grade": grade,
+                "rank": rank
+            }
+            return self.api.post("/api/users", payload)
+
+        def on_success(response):
+            raw_user_id = response.get("data", {}).get("user_id")
+            if not raw_user_id:
+                raise RuntimeError("Respuesta sin user_id")
+            try:
+                user_id = int(raw_user_id)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("Respuesta con user_id no válido") from exc
+            self.dni_var.set("")
+            self.first_name_var.set("")
+            self.last_name_var.set("")
+            self.grade_var.set("")
+            self._last_selected_user_id = user_id
+            if getattr(self, "_pending_children_ids", None) and user_id:
+                pending_ids = list(self._pending_children_ids)
+                self._pending_children_ids.clear()
+                if hasattr(self, "lbl_pending_children"):
+                    self.lbl_pending_children.config(text="Sin hijos seleccionados para vincular")
+                try:
+                    self.api.add_family_links(user_id, pending_ids)
+                except Exception:
+                    db_s = self._get_db_session()
+                    if db_s:
+                        try:
+                            from app import crud
+                            crud.link_family_student_by_identifiers(db_s, user_id, pending_ids)
+                        finally:
+                            db_s.close()
+            self._refresh_user(user_id)
+            self.root.after(300, self._generate_code)
+
+        self._run_task("Creando y activando usuario", task, on_success)
+
+    def _check_dni_live(self, *args) -> None:
+        dni_val = self.dni_var.get().strip()
+        if not dni_val or len(dni_val) < 6:
+            if hasattr(self, "dni_warning_lbl"):
+                self.dni_warning_lbl.config(text="")
+            return
+        matching = [u for u in self._users.values() if str(u.get("dni") or "").strip() == dni_val]
+        if matching:
+            existing = matching[0]
+            name = f"{existing.get('first_name', '')} {existing.get('last_name', '')}".strip()
+            role = (existing.get('role') or '').capitalize()
+            if hasattr(self, "dni_warning_lbl"):
+                self.dni_warning_lbl.config(text=f"⚠️ DNI ya registrado: {name} ({role})", foreground=self.colors["warning"])
+        else:
+            if hasattr(self, "dni_warning_lbl"):
+                self.dni_warning_lbl.config(text="🟢 DNI Disponible", foreground=self.colors.get("success", "#16A34A"))
 
     def _refresh_user(self, user_id: int) -> None:
         def task():
@@ -2886,7 +3388,15 @@ class ActivationProgramApp:
             # Si se pierde la conexion, intentar redescubrir por beacon
             self._discover_beacon()
 
-        self._run_task("Actualizando lista", task, on_success, on_error=on_error, show_error=not silent)
+        self._run_task(
+            "Actualizando lista",
+            task,
+            on_success,
+            on_error=on_error,
+            show_error=not silent,
+            disable_buttons=not silent,
+            set_status=not silent,
+        )
 
     def _resolve_ttl_minutes(self) -> Optional[int]:
         val = (getattr(self, "qr_ttl_var", None) and self.qr_ttl_var.get() or "").strip()
@@ -3192,6 +3702,269 @@ class ActivationProgramApp:
         # --- ESTADO DE VIGILANCIA v7.5 ---
         ttk.Label(form, text="Estado de Vigilancia").grid(row=12, column=0, sticky="w", pady=(8, 0))
         ttk.Checkbutton(form, text="Cuenta Activa (Habilita FCM y Alertas)", variable=active_var).grid(row=13, column=0, sticky="w")
+
+        # --- SUBSECCIÓN DE VINCULACIÓN FAMILIA/ESTUDIANTE EN EDICIÓN ---
+        links_frame = ttk.Frame(form, padding=8, style="Card.TFrame")
+        links_frame.grid(row=14, column=0, sticky="ew", pady=(12, 0))
+
+        lbl_link_title = ttk.Label(links_frame, text="👨‍倾‍👧 Vinculación de Tutores / Hijos", style="Section.TLabel")
+        lbl_link_title.pack(anchor="w")
+
+        lbl_link_badge = ttk.Label(links_frame, text="", font=self.fonts["small_bold"])
+        lbl_link_badge.pack(anchor="w", pady=(2, 6))
+
+        tree_links = ttk.Treeview(links_frame, columns=("id", "dni", "name", "role", "status"), show="headings", height=4)
+        tree_links.heading("id", text="ID")
+        tree_links.heading("dni", text="DNI")
+        tree_links.heading("name", text="Persona Vinculada")
+        tree_links.heading("role", text="Rol")
+        tree_links.heading("status", text="Estado")
+        tree_links.column("id", width=35, anchor="center")
+        tree_links.column("dni", width=80, anchor="center")
+        tree_links.column("name", width=160, anchor="w")
+        tree_links.column("role", width=80, anchor="center")
+        tree_links.column("status", width=80, anchor="center")
+        tree_links.pack(fill="x", expand=True, pady=(0, 6))
+
+        input_link_frame = ttk.Frame(links_frame)
+        input_link_frame.pack(fill="x", pady=(0, 4))
+
+        dlg_grade_lbl = ttk.Label(input_link_frame, text="Curso:", style="Muted.TLabel")
+        dlg_grade_filter_var = tk.StringVar(value="Todos")
+        dlg_grade_combo = ttk.Combobox(
+            input_link_frame,
+            textvariable=dlg_grade_filter_var,
+            values=["Todos", "1A", "2A", "3A", "4A", "5A", "6A", "7A"],
+            state="readonly",
+            width=6
+        )
+
+        entry_link_var = tk.StringVar()
+        entry_link_combo = ttk.Combobox(input_link_frame, textvariable=entry_link_var, width=24)
+        entry_link_combo.pack(side="left", padx=(0, 4))
+
+        def _update_dialog_candidates_live():
+            role_v = role_var.get().strip().lower()
+            query = entry_link_var.get().strip().lower()
+            filter_g = dlg_grade_filter_var.get()
+
+            cand_list = []
+            if role_v in ("familiar", "familias", "familia"):
+                for u in self._users.values():
+                    if str(u.get("role") or "").lower() in ("estudiante", "estudiantes", "alumno"):
+                        u_grade = str(u.get("initial_grade") or "").strip()
+                        if filter_g and filter_g != "Todos" and not u_grade.startswith(filter_g.replace("° Año", "").replace(" Año", "")):
+                            continue
+                        dni_val = u.get("dni")
+                        dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
+                        name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+                        grade_str = u.get("initial_grade") or ""
+                        entry = f"[{dni_str}] {name_str} ({grade_str})"
+                        if query:
+                            if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                                cand_list.append(entry)
+                        else:
+                            cand_list.append(entry)
+            elif role_v in ("estudiante", "estudiantes", "alumno"):
+                for u in self._users.values():
+                    if str(u.get("role") or "").lower() in ("familiar", "familias", "familia"):
+                        dni_val = u.get("dni")
+                        dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
+                        name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+                        entry = f"[{dni_str}] {name_str} (Tutor)"
+                        if query:
+                            if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                                cand_list.append(entry)
+                        else:
+                            cand_list.append(entry)
+
+            sorted_cand = sorted(cand_list)
+            if len(sorted_cand) > 50:
+                sorted_cand = sorted_cand[:50] + [f"⚠️ Mostrando 50 de {len(sorted_cand)} candidatos"]
+            entry_link_combo["values"] = sorted_cand
+
+        dlg_grade_combo.bind("<<ComboboxSelected>>", lambda _e: _update_dialog_candidates_live())
+        entry_link_combo.bind("<KeyRelease>", lambda _e: _update_dialog_candidates_live())
+
+        def _refresh_dialog_links():
+            for item in tree_links.get_children():
+                tree_links.delete(item)
+            role_val = role_var.get().strip().lower()
+            u_id = user.get("id") or user.get("user_id")
+            if not u_id: return
+
+            if role_val in ("familiar", "familias", "familia"):
+                dlg_grade_lbl.pack(side="left", padx=(0, 2), before=entry_link_combo)
+                dlg_grade_combo.pack(side="left", padx=(0, 4), before=entry_link_combo)
+            else:
+                dlg_grade_lbl.pack_forget()
+                dlg_grade_combo.pack_forget()
+
+            _update_dialog_candidates_live()
+
+            try:
+                resp = self.api.get_family_links(u_id)
+                data = resp.get("data", {})
+                items = data.get("items", [])
+                active_cnt = data.get("active_count", 0)
+                if role_val in ("familiar", "familias", "familia"):
+                    if not items:
+                        lbl_link_badge.configure(text="⚠️ 0 Hijos Asignados (Cuenta Huérfana)", foreground=self.colors["warning"])
+                    elif active_cnt == 0:
+                        lbl_link_badge.configure(text=f"⚠️ 0 Hijos Activos de {len(items)} (Sin Alumnos Activos)", foreground=self.colors["warning"])
+                    else:
+                        lbl_link_badge.configure(text=f"🟢 {active_cnt} Hijos Activos en la Escuela", foreground=self.colors["lan"])
+
+                    for s in items:
+                        st_txt = "🟢 ACTIVO" if s.get("active") else "⚠️ INACTIVO"
+                        tree_links.insert("", "end", values=(s.get("user_id"), s.get("dni") or "-", s.get("name"), s.get("initial_grade") or "Estudiante", st_txt))
+                elif role_val in ("estudiante", "estudiantes", "alumno"):
+                    if not items:
+                        lbl_link_badge.configure(text="⚠️ Sin Tutores Vinculados", foreground=self.colors["warning"])
+                    else:
+                        lbl_link_badge.configure(text=f"🟢 {len(items)} Tutores Vinculados", foreground=self.colors["lan"])
+
+                    for p in items:
+                        st_txt = "🟢 ACTIVO" if p.get("active") else "⚠️ INACTIVO"
+                        tree_links.insert("", "end", values=(p.get("user_id"), p.get("dni") or "-", p.get("name"), "Familiar", st_txt))
+                else:
+                    links_frame.grid_remove()
+                return
+            except Exception:
+                pass
+
+            db_session = self._get_db_session()
+            if not db_session: return
+            try:
+                if role_val in ("familiar", "familias", "familia"):
+                    linked_users = crud.get_family_students(db_session, u_id)
+                    active_cnt = sum(1 for s in linked_users if s.active)
+                    if not linked_users:
+                        lbl_link_badge.configure(text="⚠️ 0 Hijos Asignados (Cuenta Huérfana)", foreground=self.colors["warning"])
+                    elif active_cnt == 0:
+                        lbl_link_badge.configure(text=f"⚠️ 0 Hijos Activos de {len(linked_users)} (Sin Alumnos Activos)", foreground=self.colors["warning"])
+                    else:
+                        lbl_link_badge.configure(text=f"🟢 {active_cnt} Hijos Activos en la Escuela", foreground=self.colors["lan"])
+
+                    for s in linked_users:
+                        st_txt = "🟢 ACTIVO" if s.active else "⚠️ INACTIVO"
+                        tree_links.insert("", "end", values=(s.id, s.dni or "-", s.name, s.initial_grade or "Estudiante", st_txt))
+
+                elif role_val in ("estudiante", "estudiantes", "alumno"):
+                    parents = (
+                        db_session.query(models.User)
+                        .join(models.FamilyStudentLink, models.FamilyStudentLink.family_user_id == models.User.id)
+                        .filter(models.FamilyStudentLink.student_user_id == u_id)
+                        .all()
+                    )
+                    active_cnt = sum(1 for p in parents if p.active)
+                    if not parents:
+                        lbl_link_badge.configure(text="⚠️ Sin Tutores Vinculados", foreground=self.colors["warning"])
+                    else:
+                        lbl_link_badge.configure(text=f"🟢 {len(parents)} Tutores Vinculados", foreground=self.colors["lan"])
+
+                    for p in parents:
+                        st_txt = "🟢 ACTIVO" if p.active else "⚠️ INACTIVO"
+                        tree_links.insert("", "end", values=(p.id, p.dni or "-", p.name, "Familiar", st_txt))
+                else:
+                    links_frame.grid_remove()
+            finally:
+                db_session.close()
+
+        def _add_dialog_link():
+            target_val = entry_link_var.get().strip()
+            if not target_val: return
+            role_val = role_var.get().strip().lower()
+            u_id = user.get("id") or user.get("user_id")
+            if not u_id: return
+
+            try:
+                res = self.api.add_family_links(u_id, [target_val])
+                linked_ids = res.get("data", {}).get("linked_ids", [])
+                if linked_ids:
+                    entry_link_var.set("")
+                    _refresh_dialog_links()
+                    msg = "✅ Estudiante vinculado correctamente al tutor." if role_val in ("familiar", "familias", "familia") else "✅ Tutor vinculado correctamente al estudiante."
+                    messagebox.showinfo("Vínculo Agregado", msg, parent=dialog)
+                    return
+                else:
+                    messagebox.showerror("No Encontrado", f"No se encontró usuario para vincular con DNI/UID/ID [{target_val}].", parent=dialog)
+                    return
+            except Exception:
+                pass
+
+            db_session = self._get_db_session()
+            if not db_session: return
+            try:
+                if role_val in ("familiar", "familias", "familia"):
+                    res = crud.link_family_student_by_identifiers(db_session, u_id, [target_val])
+                    if res:
+                        entry_link_var.set("")
+                        _refresh_dialog_links()
+                        messagebox.showinfo("Vínculo Agregado", "✅ Estudiante vinculado correctamente al tutor.", parent=dialog)
+                    else:
+                        messagebox.showerror("No Encontrado", f"No se encontró un estudiante activo con DNI/UID [{target_val}].", parent=dialog)
+                elif role_val in ("estudiante", "estudiantes", "alumno"):
+                    fam_user = (
+                        db_session.query(models.User)
+                        .filter(or_(models.User.dni == target_val, models.User.uid == target_val))
+                        .filter(models.User.role == "familiar")
+                        .first()
+                    )
+                    if fam_user:
+                        res = crud.link_family_student_by_identifiers(db_session, fam_user.id, [str(u_id)])
+                        if res:
+                            entry_link_var.set("")
+                            _refresh_dialog_links()
+                            messagebox.showinfo("Vínculo Agregado", "✅ Tutor vinculado correctamente al estudiante.", parent=dialog)
+                    else:
+                        messagebox.showerror("No Encontrado", f"No se encontró un usuario Familiar con DNI/UID [{target_val}].", parent=dialog)
+            finally:
+                db_session.close()
+
+        def _remove_dialog_link():
+            sel = tree_links.selection()
+            if not sel: return
+            item_vals = tree_links.item(sel[0], "values")
+            linked_id = int(item_vals[0])
+            role_val = role_var.get().strip().lower()
+            u_id = user.get("id") or user.get("user_id")
+            if not u_id: return
+
+            try:
+                self.api.delete_family_link(u_id, linked_id)
+                _refresh_dialog_links()
+                messagebox.showinfo("Desvinculado", "✅ Vínculo removido exitosamente.", parent=dialog)
+                return
+            except Exception:
+                pass
+
+            db_session = self._get_db_session()
+            if not db_session: return
+            try:
+                if role_val in ("familiar", "familias", "familia"):
+                    db_session.query(models.FamilyStudentLink).filter(
+                        models.FamilyStudentLink.family_user_id == u_id,
+                        models.FamilyStudentLink.student_user_id == linked_id
+                    ).delete(synchronize_session=False)
+                elif role_val in ("estudiante", "estudiantes", "alumno"):
+                    db_session.query(models.FamilyStudentLink).filter(
+                        models.FamilyStudentLink.family_user_id == linked_id,
+                        models.FamilyStudentLink.student_user_id == u_id
+                    ).delete(synchronize_session=False)
+                db_session.commit()
+                _refresh_dialog_links()
+                messagebox.showinfo("Desvinculado", "✅ Vínculo removido exitosamente.", parent=dialog)
+            finally:
+                db_session.close()
+
+        btn_add_link = ttk.Button(input_link_frame, text="➕ Vincular DNI/UID", style="Accent.TButton", command=_add_dialog_link)
+        btn_add_link.pack(side="left", padx=(0, 4))
+
+        btn_del_link = ttk.Button(input_link_frame, text="🗑️ Desvincular", style="Ghost.TButton", command=_remove_dialog_link)
+        btn_del_link.pack(side="left")
+
+        _refresh_dialog_links()
 
         def toggle_grade(*_args):
             role_val = role_var.get().strip().lower()
@@ -3577,6 +4350,57 @@ class ActivationProgramApp:
             except Exception:
                 pass
 
+    def _reload_qr_from_history(self) -> None:
+        if not hasattr(self, "user_codes_tree"):
+            return
+        selection = self.user_codes_tree.selection()
+        if not selection:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código de la lista del historial de este usuario para recargarlo.")
+            return
+
+        vals = self.user_codes_tree.item(selection[0], "values")
+        if not vals or len(vals) < 5:
+            messagebox.showwarning("Selección Requerida", "Seleccione un código válido del historial.")
+            return
+
+        created_at, code, expires_at, method, status = vals[:5]
+        status_clean = str(status).strip().lower()
+
+        if "consumido" in status_clean or "usado" in status_clean:
+            messagebox.showwarning("Código Consumido", f"El código [{code}] ya fue consumido por un dispositivo activado y no se puede reutilizar.")
+            return
+
+        if "revocado" in status_clean or "inválido" in status_clean or "invalido" in status_clean:
+            messagebox.showwarning("Código Invalidador", f"El código [{code}] fue revocado o invalidado y no se puede utilizar.")
+            return
+
+        uid = self.selected_uid_var.get()
+        user_id = self._last_selected_user_id or self._selected_user_id()
+        user = self._users.get(user_id, {}) if user_id else {}
+
+        user_is_gat = bool(user.get("is_gatillador") or user.get("is_authorized"))
+        user_role = "gatillador" if user_is_gat else (user.get("role") or "estudiante").strip()
+        auto_approve = "escolar" not in str(method).lower()
+
+        expires_epoch = None
+        if expires_at and expires_at != "-" and "sin expir" not in str(expires_at).lower():
+            parsed_dt = self._parse_expires_at(expires_at)
+            if parsed_dt:
+                expires_epoch = parsed_dt.timestamp()
+
+        qr_data = build_activation_qr_data(uid, code, expires_sec=expires_epoch, auto_approve=auto_approve, role=user_role)
+
+        self._current_auto_approve = auto_approve
+        self.code_var.set(code)
+        self.qr_data_var.set(qr_data)
+        self.activation_link_var.set(qr_data)
+        self._set_qr_expiration(expires_at)
+        self._update_activation_status()
+        self._render_qr(qr_data)
+
+        self._set_status(f"✅ Código {code} recargado en el panel principal.")
+        messagebox.showinfo("QR Recargado", f"✅ Código {code} y QR activo cargados con éxito en el panel superior.", parent=self.root)
+
     def _copy_selected_code_from_history(self) -> None:
         if not hasattr(self, "user_codes_tree"):
             return
@@ -3839,6 +4663,373 @@ class ActivationProgramApp:
 
         self._refresh_user_codes_history()
         self._refresh_activation_link()
+        self._refresh_details_family_links(user)
+
+        note_info = self._get_user_note_info(user_id)
+        if hasattr(self, "selected_note_var"):
+            note_txt = note_info.get("note") or "Sin notas grabadas"
+            up_txt = f" (Act. {note_info.get('updated_at')})" if note_info.get("updated_at") else ""
+            self.selected_note_var.set(f"{note_txt}{up_txt}")
+
+    def _filter_details_candidates_live(self) -> None:
+        user_id = self._last_selected_user_id
+        if not user_id:
+            return
+        user = self._users.get(user_id, {})
+        role_val = str(user.get("role") or "").strip().lower()
+        query = (getattr(self, "details_fam_input_var", None) and self.details_fam_input_var.get() or "").strip().lower()
+        filter_grade = getattr(self, "fam_grade_filter_var", None) and self.fam_grade_filter_var.get()
+
+        candidate_list = []
+        if role_val in ("familiar", "familias", "familia"):
+            for u in self._users.values():
+                if str(u.get("role") or "").lower() in ("estudiante", "estudiantes", "alumno"):
+                    u_grade = str(u.get("initial_grade") or "").strip()
+                    if filter_grade and filter_grade != "Todos" and not u_grade.startswith(filter_grade.replace("° Año", "").replace(" Año", "")):
+                        continue
+                    dni_val = u.get("dni")
+                    dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
+                    name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+                    grade_str = u.get("initial_grade") or ""
+                    entry = f"[{dni_str}] {name_str} ({grade_str})"
+                    if query:
+                        if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                            candidate_list.append(entry)
+                    else:
+                        candidate_list.append(entry)
+        elif role_val in ("estudiante", "estudiantes", "alumno"):
+            for u in self._users.values():
+                if str(u.get("role") or "").lower() in ("familiar", "familias", "familia"):
+                    dni_val = u.get("dni")
+                    dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
+                    name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+                    entry = f"[{dni_str}] {name_str} (Tutor)"
+                    if query:
+                        if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                            candidate_list.append(entry)
+                    else:
+                        candidate_list.append(entry)
+
+        sorted_candidates = sorted(candidate_list)
+        if len(sorted_candidates) > 50:
+            truncated_notice = f"⚠️ Mostrando 50 de {len(sorted_candidates)} candidatos (refine el filtro)"
+            sorted_candidates = sorted_candidates[:50] + [truncated_notice]
+
+        if hasattr(self, "details_candidate_combo"):
+            self.details_candidate_combo["values"] = sorted_candidates
+
+    def _refresh_details_family_links(self, user: dict) -> None:
+        if not hasattr(self, "details_family_tree"):
+            return
+        for r in self.details_family_tree.get_children():
+            self.details_family_tree.delete(r)
+
+        u_id = user.get("user_id") or user.get("id")
+        role_val = str(user.get("role") or "").strip().lower()
+
+        if not u_id or role_val not in {"familiar", "familias", "familia", "estudiante", "estudiantes", "alumno"}:
+            if hasattr(self, "details_family_card"):
+                self.details_family_card.pack_forget()
+            return
+        else:
+            if hasattr(self, "details_family_card"):
+                self.details_family_card.pack(fill="x", pady=(10, 0))
+
+        # --- MOSTRAR/OCULTAR FILTRO DE CURSOS SEGÚN ROL INTELIGENTEMENTE ---
+        if role_val in ("familiar", "familias", "familia"):
+            if hasattr(self, "fam_grade_lbl") and hasattr(self, "fam_grade_combo"):
+                self.fam_grade_lbl.pack(side="left", padx=(0, 2), before=self.details_candidate_combo)
+                self.fam_grade_combo.pack(side="left", padx=(0, 6), before=self.details_candidate_combo)
+        else:
+            if hasattr(self, "fam_grade_lbl") and hasattr(self, "fam_grade_combo"):
+                self.fam_grade_lbl.pack_forget()
+                self.fam_grade_combo.pack_forget()
+
+        self._filter_details_candidates_live()
+
+        # --- INTENTAR VÍA API PRIMERO ---
+        try:
+            resp = self.api.get_family_links(u_id)
+            data = resp.get("data", {})
+            items = data.get("items", [])
+            active_cnt = data.get("active_count", 0)
+
+            if role_val in ("familiar", "familias", "familia"):
+                if not items:
+                    self.details_family_badge_var.set("⚠️ 0 Hijos Asignados (Cuenta Huérfana)")
+                elif active_cnt == 0:
+                    self.details_family_badge_var.set(f"⚠️ 0 Hijos Activos de {len(items)} (Sin Alumnos Activos)")
+                else:
+                    self.details_family_badge_var.set(f"🟢 {active_cnt} Hijos Activos en la Escuela")
+
+                for s in items:
+                    st_txt = "🟢 ACTIVO" if s.get("active") else "⚠️ INACTIVO"
+                    self.details_family_tree.insert("", "end", values=(s.get("user_id"), s.get("dni") or "-", s.get("name"), s.get("initial_grade") or "Estudiante", st_txt))
+            elif role_val in ("estudiante", "estudiantes", "alumno"):
+                if not items:
+                    self.details_family_badge_var.set("⚠️ Sin Tutores Vinculados")
+                else:
+                    self.details_family_badge_var.set(f"🟢 {len(items)} Tutores Vinculados")
+
+                for p in items:
+                    st_txt = "🟢 ACTIVO" if p.get("active") else "⚠️ INACTIVO"
+                    self.details_family_tree.insert("", "end", values=(p.get("user_id"), p.get("dni") or "-", p.get("name"), "Familiar", st_txt))
+            return
+        except Exception:
+            pass
+
+        # --- FALLBACK A SESIÓN DB LOCAL ---
+        db_session = self._get_db_session()
+        if not db_session: return
+        try:
+            if role_val in ("familiar", "familias", "familia"):
+                linked_students = crud.get_family_students(db_session, u_id)
+                active_cnt = sum(1 for s in linked_students if s.active)
+                if not linked_students:
+                    self.details_family_badge_var.set("⚠️ 0 Hijos Asignados (Cuenta Huérfana)")
+                elif active_cnt == 0:
+                    self.details_family_badge_var.set(f"⚠️ 0 Hijos Activos de {len(linked_students)} (Sin Alumnos Activos)")
+                else:
+                    self.details_family_badge_var.set(f"🟢 {active_cnt} Hijos Activos en la Escuela")
+
+                for s in linked_students:
+                    st_txt = "🟢 ACTIVO" if s.active else "⚠️ INACTIVO"
+                    self.details_family_tree.insert("", "end", values=(s.id, s.dni or "-", s.name, s.initial_grade or "Estudiante", st_txt))
+
+            elif role_val in ("estudiante", "estudiantes", "alumno"):
+                parents = (
+                    db_session.query(models.User)
+                    .join(models.FamilyStudentLink, models.FamilyStudentLink.family_user_id == models.User.id)
+                    .filter(models.FamilyStudentLink.student_user_id == u_id)
+                    .all()
+                )
+                if not parents:
+                    self.details_family_badge_var.set("⚠️ Sin Tutores Vinculados")
+                else:
+                    self.details_family_badge_var.set(f"🟢 {len(parents)} Tutores Vinculados")
+
+                for p in parents:
+                    st_txt = "🟢 ACTIVO" if p.active else "⚠️ INACTIVO"
+                    self.details_family_tree.insert("", "end", values=(p.id, p.dni or "-", p.name, "Familiar", st_txt))
+        finally:
+            db_session.close()
+
+    def _add_detail_family_link(self) -> None:
+        raw_val = self.details_fam_input_var.get().strip()
+        if not raw_val:
+            messagebox.showwarning("Candidato Requerido", "Selecciona o ingresa el DNI/UID/ID de la persona a asociar.")
+            return
+
+        val = raw_val
+        if raw_val.startswith("[") and "]" in raw_val:
+            val = raw_val[1:raw_val.index("]")].strip()
+
+        user_id = self._last_selected_user_id
+        if not user_id:
+            messagebox.showwarning("Selección Requerida", "Selecciona primero un usuario de la lista.")
+            return
+        user = self._users.get(user_id, {})
+        role_val = str(user.get("role") or "").strip().lower()
+
+        try:
+            res = self.api.add_family_links(user_id, [val])
+            linked_ids = res.get("data", {}).get("linked_ids", [])
+            if linked_ids:
+                self.details_fam_input_var.set("")
+                self._refresh_all(silent=True)
+                self._refresh_details_family_links(user)
+                msg = "✅ Estudiante vinculado correctamente al tutor." if role_val in ("familiar", "familias", "familia") else "✅ Tutor vinculado correctamente al estudiante."
+                messagebox.showinfo("Vínculo Agregado", msg)
+                return
+            else:
+                messagebox.showerror("No Encontrado", f"No se encontró un usuario activo con DNI/UID/ID [{val}].")
+                return
+        except Exception:
+            pass
+
+        db_session = self._get_db_session()
+        if not db_session: return
+        try:
+            if role_val in ("familiar", "familias", "familia"):
+                res = crud.link_family_student_by_identifiers(db_session, user_id, [val])
+                if res:
+                    self.details_fam_input_var.set("")
+                    self._refresh_all(silent=True)
+                    self._refresh_details_family_links(user)
+                    messagebox.showinfo("Vínculo Agregado", "✅ Estudiante vinculado correctamente al tutor.")
+                else:
+                    messagebox.showerror("No Encontrado", f"No se encontró un estudiante activo con DNI/UID/Nombre [{val}].")
+            elif role_val in ("estudiante", "estudiantes", "alumno"):
+                from sqlalchemy import or_, func
+                fam_user = (
+                    db_session.query(models.User)
+                    .filter(or_(
+                        models.User.dni == val,
+                        models.User.uid == val,
+                        func.lower(models.User.name).contains(val.lower()),
+                        func.lower(func.concat(models.User.first_name, ' ', models.User.last_name)).contains(val.lower())
+                    ))
+                    .filter(func.lower(models.User.role).in_(["familiar", "familias", "familia"]))
+                    .first()
+                )
+                if fam_user:
+                    res = crud.link_family_student_by_identifiers(db_session, fam_user.id, [str(user_id)])
+                    if res:
+                        self.details_fam_input_var.set("")
+                        self._refresh_all(silent=True)
+                        self._refresh_details_family_links(user)
+                        messagebox.showinfo("Vínculo Agregado", "✅ Tutor vinculado correctamente al estudiante.")
+                else:
+                    messagebox.showerror("No Encontrado", f"No se encontró un usuario Familiar con DNI/UID/Nombre [{val}].")
+        finally:
+            db_session.close()
+
+    def _remove_detail_family_link(self) -> None:
+        sel = self.details_family_tree.selection()
+        if not sel:
+            messagebox.showwarning("Selección Requerida", "Selecciona una persona vinculada de la lista para remover.")
+            return
+        item_vals = self.details_family_tree.item(sel[0], "values")
+        linked_id = int(item_vals[0])
+
+        user_id = self._last_selected_user_id
+        if not user_id: return
+        user = self._users.get(user_id, {})
+        role_val = str(user.get("role") or "").strip().lower()
+
+        try:
+            self.api.delete_family_link(user_id, linked_id)
+            self._refresh_all(silent=True)
+            self._refresh_details_family_links(user)
+            messagebox.showinfo("Desvinculado", "✅ Vínculo removido exitosamente.")
+            return
+        except Exception:
+            pass
+
+        db_session = self._get_db_session()
+        if not db_session: return
+        try:
+            if role_val in ("familiar", "familias", "familia"):
+                db_session.query(models.FamilyStudentLink).filter(
+                    models.FamilyStudentLink.family_user_id == user_id,
+                    models.FamilyStudentLink.student_user_id == linked_id
+                ).delete(synchronize_session=False)
+            elif role_val in ("estudiante", "estudiantes", "alumno"):
+                db_session.query(models.FamilyStudentLink).filter(
+                    models.FamilyStudentLink.family_user_id == linked_id,
+                    models.FamilyStudentLink.student_user_id == user_id
+                ).delete(synchronize_session=False)
+            db_session.commit()
+            self._refresh_all(silent=True)
+            self._refresh_details_family_links(user)
+            messagebox.showinfo("Desvinculado", "✅ Vínculo removido exitosamente.")
+        finally:
+            db_session.close()
+
+    def _get_notes_filepath(self) -> Path:
+        p = get_user_data_dir() / "user_notes.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _get_user_note_info(self, user_id: int) -> dict:
+        p = self._get_notes_filepath()
+        if not p.exists():
+            return {"note": "", "updated_at": ""}
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                return data.get(str(user_id), {"note": "", "updated_at": ""})
+        except Exception:
+            return {"note": "", "updated_at": ""}
+
+    def _save_user_note(self, user_id: int, note_text: str) -> None:
+        p = self._get_notes_filepath()
+        notes = {}
+        if p.exists():
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    notes = json.load(f)
+            except Exception:
+                notes = {}
+
+        clean_note = note_text[:100].strip()
+        if clean_note:
+            from datetime import datetime
+            now_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+            notes[str(user_id)] = {"note": clean_note, "updated_at": now_str}
+        else:
+            notes.pop(str(user_id), None)
+
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(notes, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning("Error guardando nota de usuario: %s", e)
+
+    def _edit_user_note(self) -> None:
+        user_id = self._last_selected_user_id
+        if not user_id:
+            messagebox.showwarning("Selección Requerida", "Selecciona un usuario de la lista para editar su nota interna.")
+            return
+
+        user = self._users.get(user_id, {})
+        user_name = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or f"Usuario {user_id}"
+        current_info = self._get_user_note_info(user_id)
+
+        dialog = tk.Toplevel(self.root)
+        dialog.configure(background=self.colors["bg"])
+        dialog.title(f"📝 Nota Interna - {user_name}")
+        dialog.geometry("480x280")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        content = ttk.Frame(dialog, padding=16, style="App.TFrame")
+        content.pack(fill="both", expand=True)
+
+        ttk.Label(content, text="Nota de Recordatorio / Caso Especial", style="Section.TLabel").pack(anchor="w")
+        ttk.Label(content, text=f"Usuario: {user_name} (ID {user_id})", style="Muted.TLabel").pack(anchor="w", pady=(0, 8))
+
+        note_var = tk.StringVar(value=current_info.get("note", ""))
+        counter_var = tk.StringVar(value=f"{len(note_var.get())}/100 caracteres")
+
+        entry_note = ttk.Entry(content, textvariable=note_var, width=50)
+        entry_note.pack(fill="x", pady=(4, 2))
+        entry_note.focus_set()
+
+        lbl_counter = ttk.Label(content, textvariable=counter_var, style="Muted.TLabel")
+        lbl_counter.pack(anchor="e", pady=(0, 10))
+
+        def _on_note_change(*_args):
+            txt = note_var.get()
+            if len(txt) > 100:
+                note_var.set(txt[:100])
+                txt = txt[:100]
+            counter_var.set(f"{len(txt)}/100 caracteres")
+
+        note_var.trace_add("write", _on_note_change)
+
+        if current_info.get("updated_at"):
+            ttk.Label(content, text=f"Última modificación: {current_info.get('updated_at')}", style="Muted.TLabel").pack(anchor="w", pady=(0, 10))
+
+        btn_box = ttk.Frame(content, style="App.TFrame")
+        btn_box.pack(fill="x", side="bottom")
+
+        def _save():
+            self._save_user_note(user_id, note_var.get())
+            dialog.destroy()
+            self._populate_selected(user_id)
+            messagebox.showinfo("Nota Guardada", "✅ Nota interna guardada exitosamente.", parent=self.root)
+
+        def _delete():
+            self._save_user_note(user_id, "")
+            dialog.destroy()
+            self._populate_selected(user_id)
+            messagebox.showinfo("Nota Eliminada", "🗑️ Nota interna eliminada.", parent=self.root)
+
+        ttk.Button(btn_box, text="💾 Guardar Nota", style="Accent.TButton", command=_save).pack(side="left")
+        if current_info.get("note"):
+            ttk.Button(btn_box, text="🗑️ Borrar", style="Ghost.TButton", command=_delete).pack(side="left", padx=(6, 0))
+        ttk.Button(btn_box, text="Cancelar", style="Ghost.TButton", command=dialog.destroy).pack(side="right")
 
     def _selected_user_id(self) -> Optional[int]:
         selection = self.tree.selection()
@@ -4012,6 +5203,20 @@ class ActivationProgramApp:
         self.gat_tree.delete(*self.gat_tree.get_children())
         self._rows.clear()
 
+        # Cargar mapa rápido de alumnos vinculados a tutores para filtro de auditoría
+        db_s = self._get_db_session()
+        if db_s:
+            try:
+                from app import models
+                links = db_s.query(models.FamilyStudentLink.student_user_id).all()
+                self._linked_students_cache = {l[0] for l in links}
+            except Exception:
+                self._linked_students_cache = set()
+            finally:
+                db_s.close()
+        else:
+            self._linked_students_cache = set()
+
         users: List[dict] = list(self._users.values())
         for user in users:
             if search:
@@ -4044,12 +5249,22 @@ class ActivationProgramApp:
 
             # --- FILTROS DE ESTADO Y ROL ---
             activated = bool(user.get("activated"))
+            user_role = (user.get("role") or "").lower()
+
             if filter_mode == "Activados" and not activated:
                 continue
             if filter_mode == "Pendientes" and activated:
                 continue
-
-            user_role = (user.get("role") or "").lower()
+            if "Sin Tutor" in filter_mode:
+                if user_role not in ("estudiante", "estudiantes", "alumno"):
+                    continue
+                if "has_tutor" in user:
+                    if user.get("has_tutor"):
+                        continue
+                else:
+                    u_id = user.get("user_id") or user.get("id")
+                    if u_id in getattr(self, "_linked_students_cache", set()):
+                        continue
             role_filter = self.role_filter_var.get()
             if role_filter == "Estudiantes" and user_role != "estudiante":
                 continue
@@ -4103,37 +5318,64 @@ class ActivationProgramApp:
             if over_stay and is_student:
                 grade_display = f"{grade_display} (>7 años)"
 
-            # --- ÁRBOL 1: TODOS LOS USUARIOS ---
-            row_values = (
-                user.get("user_id", "-"),
-                user.get("uid", "-"),
-                user.get("first_name", "-"),
-                user.get("last_name", "-"),
-                user.get("rank") or "-",
-                role_badge,
-                is_gatillador_str,
-                grade_display,
-                activated_str,
-                str(user.get("device_count")) if user.get("device_count") is not None else "-",
-                self._format_timestamp_local(user.get("activated_at")),
-            )
-            tag = "over_stay" if over_stay else ("stale_grade" if stale_grade else ("ok" if activated else "pending"))
-            row_id = self.tree.insert("", "end", values=row_values, tags=(tag,))
-            self._rows[user.get("user_id")] = row_id
-
-            # --- ÁRBOL 2: GATILLADORES ACTIVOS ---
-            if user.get("is_gatillador"):
-                status_text = "AUTORIZADO" if user.get("is_authorized_gatillador") else "BLOQUEADO"
-                gat_values = (
-                    user.get("user_id"),
-                    user.get("name"),
+            # --- ÁRBOL 1: TODOS LOS USUARIOS (Renderizado Límite Máximo 200 por Lote) ---
+            if len(self.tree.get_children()) < 200:
+                row_values = (
+                    user.get("user_id", "-"),
+                    user.get("uid", "-"),
+                    user.get("first_name", "-"),
+                    user.get("last_name", "-"),
                     user.get("rank") or "-",
-                    (user.get("role") or "Personal").capitalize(),
-                    status_text,
-                    user.get("device_name") or "Desconocido",
-                    self._format_timestamp_local(user.get("activated_at")) or "Sin Actividad"
+                    role_badge,
+                    is_gatillador_str,
+                    grade_display,
+                    activated_str,
+                    str(user.get("device_count")) if user.get("device_count") is not None else "-",
+                    self._format_timestamp_local(user.get("activated_at")),
                 )
-                self.gat_tree.insert("", "end", values=gat_values)
+                tag = "over_stay" if over_stay else ("stale_grade" if stale_grade else ("ok" if activated else "pending"))
+                row_id = self.tree.insert("", "end", values=row_values, tags=(tag,))
+                self._rows[user.get("user_id")] = row_id
+
+        # --- ÁRBOL 2: RENDERIZADO INDEPENDIENTE DE GATILLADORES ACTIVOS ---
+        gat_search = getattr(self, "gat_search_var", None) and self.gat_search_var.get().strip().lower()
+        for user in self._users.values():
+            is_gat = bool(user.get("is_gatillador")) or str(user.get("is_gatillador")).lower() in ("true", "1")
+            if not is_gat:
+                continue
+
+            if gat_search:
+                hay = f"{user.get('user_id')} {user.get('name','')} {user.get('first_name','')} {user.get('last_name','')} {user.get('rank','')} {user.get('dni','')}".lower()
+                if gat_search not in hay:
+                    continue
+
+            status_text = "AUTORIZADO" if user.get("is_authorized_gatillador") else "BLOQUEADO"
+            gat_name = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or user.get("name", "Gatillador")
+            gat_values = (
+                user.get("user_id"),
+                gat_name,
+                user.get("rank") or "-",
+                (user.get("role") or "Personal").capitalize(),
+                status_text,
+                user.get("device_name") or "Desconocido",
+                self._format_timestamp_local(user.get("activated_at")) or "Sin Actividad"
+            )
+            self.gat_tree.insert("", "end", values=gat_values)
+
+        total_users = len(users)
+        matched_count = len(self.tree.get_children())
+
+        if hasattr(self, "user_count_var"):
+            if total_users == 0:
+                self.user_count_var.set("0 usuarios registrados")
+            elif matched_count == 0:
+                search_query = search or self.filter_var.get()
+                self.user_count_var.set(f"0 coincidencias de {total_users} usuarios")
+                self.tree.insert("", "end", values=("-", "-", "⚠️ Sin coincidencias", f"No se hallaron resultados para '{search_query}'", "-", "-", "-", "-", "-", "-", "-"), tags=("pending",))
+            elif matched_count == total_users:
+                self.user_count_var.set(f"Mostrando {total_users} usuarios")
+            else:
+                self.user_count_var.set(f"Coincidencias: {matched_count} de {total_users} usuarios (límite visual 200)")
 
         # Restaurar selecciones previas tras el re-renderizado
         if prev_tree_user_id:
@@ -4152,6 +5394,9 @@ class ActivationProgramApp:
                     self.gat_tree.see(item)
                     self._on_gat_select()
                     break
+
+        self._reapply_sort_state(self.tree)
+        self._reapply_sort_state(self.gat_tree)
 
         # Al terminar de renderizar, actualizamos el selector de personal
         self._refresh_staff_list()
@@ -4581,6 +5826,19 @@ class ActivationProgramApp:
         sb_y.grid(row=0, column=1, sticky="ns")
         sb_x.grid(row=1, column=0, sticky="ew")
 
+        # --- BARRA DE PAGINACIÓN DEDICADA PARA AUDITORÍA ---
+        audit_page_bar = ttk.Frame(table_frame, padding=4, style="Panel.TFrame")
+        audit_page_bar.pack(fill="x", side="bottom")
+
+        self.btn_audit_prev = ttk.Button(audit_page_bar, text="◀ Anterior", style="Ghost.TButton", command=self._prev_audit_page)
+        self.btn_audit_prev.pack(side="left")
+
+        self.audit_page_var = tk.StringVar(value="Página 1 de 1")
+        ttk.Label(audit_page_bar, textvariable=self.audit_page_var, style="Muted.TLabel").pack(side="left", expand=True)
+
+        self.btn_audit_next = ttk.Button(audit_page_bar, text="Siguiente ▶", style="Ghost.TButton", command=self._next_audit_page)
+        self.btn_audit_next.pack(side="right")
+
         # --- LOG DEL SISTEMA EN SECCIÓN INFERIOR ---
         ttk.Label(frame, text="Bitácora de Eventos e Historial de Sistema", style="Section.TLabel").pack(anchor="w", pady=(4, 2))
         self.log_text = scrolledtext.ScrolledText(
@@ -4682,8 +5940,40 @@ class ActivationProgramApp:
         # Ordenamiento por fecha/hora descendente (los más recientes primero)
         raw_records.sort(key=lambda r: r["sort_key"], reverse=True)
 
-        for rec in raw_records:
+        # --- CARGA GRADUAL Y PAGINACIÓN OPTIMIZADA (50 registros por página) ---
+        import math
+        page_size = 50
+        total_records = len(raw_records)
+        total_pages = max(1, math.ceil(total_records / page_size))
+
+        if not hasattr(self, "audit_current_page"):
+            self.audit_current_page = 1
+        if self.audit_current_page > total_pages:
+            self.audit_current_page = total_pages
+        if self.audit_current_page < 1:
+            self.audit_current_page = 1
+
+        start_idx = (self.audit_current_page - 1) * page_size
+        end_idx = min(start_idx + page_size, total_records)
+        page_records = raw_records[start_idx:end_idx]
+
+        for rec in page_records:
             self.audit_tree.insert("", "end", values=rec["values"])
+
+        self._reapply_sort_state(self.audit_tree)
+
+        if hasattr(self, "audit_page_var"):
+            if total_records == 0:
+                self.audit_page_var.set("0 registros de auditoría")
+            else:
+                self.audit_page_var.set(
+                    f"Página {self.audit_current_page} de {total_pages} (Mostrando {start_idx + 1}-{end_idx} de {total_records} registros)"
+                )
+
+        if hasattr(self, "btn_audit_prev"):
+            self.btn_audit_prev.configure(state="normal" if self.audit_current_page > 1 else "disabled")
+        if hasattr(self, "btn_audit_next"):
+            self.btn_audit_next.configure(state="normal" if self.audit_current_page < total_pages else "disabled")
 
         if hasattr(self, "lbl_stat_cloud_val"):
             self.lbl_stat_cloud_val.configure(text=str(cloud_count))
@@ -4693,6 +5983,15 @@ class ActivationProgramApp:
             self.lbl_stat_pending_val.configure(text=str(pending_count))
         if hasattr(self, "lbl_stat_audit_val"):
             self.lbl_stat_audit_val.configure(text=str(len(unique_devices)))
+
+    def _prev_audit_page(self) -> None:
+        if getattr(self, "audit_current_page", 1) > 1:
+            self.audit_current_page -= 1
+            self._refresh_audit_table()
+
+    def _next_audit_page(self) -> None:
+        self.audit_current_page = getattr(self, "audit_current_page", 1) + 1
+        self._refresh_audit_table()
 
     def _run_anti_infiltrated_scan(self) -> None:
         self._refresh_audit_table()

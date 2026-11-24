@@ -117,6 +117,15 @@ class ApiClient:
         # Pasa el parámetro authorized como query param según el endpoint de FastAPI
         return self.patch(f"/api/devices/{device_id}/gatillador?authorized={str(authorized).lower()}", {})
 
+    def get_family_links(self, user_id: int) -> dict:
+        return self.get(f"/api/users/{user_id}/family")
+
+    def add_family_links(self, user_id: int, identifiers: list[str]) -> dict:
+        return self.post(f"/api/users/{user_id}/family", {"identifiers": identifiers})
+
+    def delete_family_link(self, user_id: int, linked_user_id: int) -> dict:
+        return self.delete(f"/api/users/{user_id}/family/{linked_user_id}")
+
     def test_connection(self) -> None:
         with self._session_lock:
             response = self.session.get(
