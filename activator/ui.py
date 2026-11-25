@@ -763,6 +763,9 @@ class ActivationProgramApp:
         self.create_child_pick_var = tk.StringVar()
         self.create_child_combo = ttk.Combobox(child_pick_row, textvariable=self.create_child_pick_var, width=20)
         self.create_child_combo.pack(side="left", padx=(0, 6), fill="x", expand=True)
+        self.create_child_combo.bind("<KeyRelease>", self._on_create_child_key_release)
+        self.create_child_combo.bind("<Return>", lambda _e: _add_pending_child())
+        self.create_child_combo.bind("<KP_Enter>", lambda _e: _add_pending_child())
 
         self._pending_children_ids = []
 
@@ -1934,13 +1937,35 @@ class ActivationProgramApp:
         self.details_fam_input_var = tk.StringVar()
         self.details_candidate_combo = ttk.Combobox(fam_btn_bar, textvariable=self.details_fam_input_var, width=28)
         self.details_candidate_combo.pack(side="left", padx=(0, 6))
-        self.details_candidate_combo.bind("<KeyRelease>", lambda _e: self._filter_details_candidates_live())
+        self.details_candidate_combo.bind("<KeyRelease>", self._on_candidate_key_release)
+        self.details_candidate_combo.bind("<Return>", lambda _e: self._add_detail_family_link())
+        self.details_candidate_combo.bind("<KP_Enter>", lambda _e: self._add_detail_family_link())
 
         btn_add_fam = ttk.Button(fam_btn_bar, text="➕ Vincular Candidato/DNI", style="Accent.TButton", command=self._add_detail_family_link)
         btn_add_fam.pack(side="left", padx=(0, 6))
 
         btn_del_fam = ttk.Button(fam_btn_bar, text="🗑️ Desvincular", style="Ghost.TButton", command=self._remove_detail_family_link)
         btn_del_fam.pack(side="left")
+
+        # PANEL DE SUGERENCIAS EN VIVO FLUÍDO (LIVE CANDIDATES BOX)
+        self.details_suggestions_frame = ttk.Frame(family_card, style="Panel.TFrame")
+        self.details_suggestions_listbox = tk.Listbox(
+            self.details_suggestions_frame,
+            height=4,
+            font=self.fonts["mono"],
+            bg=self.colors.get("card_bg", "#1F2937"),
+            fg=self.colors.get("text", "#F3F4F6"),
+            selectbackground=self.colors.get("accent", "#2563EB"),
+            selectforeground="#FFFFFF",
+            bd=1,
+            relief="solid",
+            highlightthickness=0
+        )
+        self.details_suggestions_listbox.pack(fill="x", expand=True, pady=(4, 0))
+        self.details_suggestions_listbox.bind("<Double-Button-1>", lambda _e: self._select_suggestion_and_link())
+        self.details_suggestions_listbox.bind("<Return>", lambda _e: self._select_suggestion_and_link())
+        self.details_suggestions_listbox.bind("<KP_Enter>", lambda _e: self._select_suggestion_and_link())
+        self.details_suggestions_frame.pack_forget()
 
         ttk.Frame(parent, height=1, style="App.TFrame").pack(fill="x", pady=12)
 
@@ -2681,10 +2706,18 @@ class ActivationProgramApp:
         self._show_view("home")
         self.activation_search_entry.focus_set()
 
+    def _on_create_child_key_release(self, event: tk.Event) -> None:
+        if event and hasattr(event, "keysym") and event.keysym in ("Return", "KP_Enter", "Up", "Down", "Left", "Right"):
+            return
+        self._refresh_create_child_candidates()
+
     def _refresh_create_child_candidates(self) -> None:
         if not hasattr(self, "create_child_combo"):
             return
         filter_grade = getattr(self, "create_child_grade_var", None) and self.create_child_grade_var.get()
+        raw_query = (getattr(self, "create_child_pick_var", None) and self.create_child_pick_var.get() or "").strip().lower()
+        query_tokens = raw_query.split()
+
         candidates = []
         for u in self._users.values():
             if str(u.get("role") or "").lower() == "estudiante":
@@ -2695,7 +2728,13 @@ class ActivationProgramApp:
                 dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
                 name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
                 grade_str = u.get("initial_grade") or ""
-                candidates.append(f"[{dni_str}] {name_str} ({grade_str})")
+                entry = f"[{dni_str}] {name_str} ({grade_str})"
+                haystack = f"{entry} {name_str} {dni_str} {grade_str}".lower()
+                if query_tokens:
+                    if all(t in haystack for t in query_tokens):
+                        candidates.append(entry)
+                else:
+                    candidates.append(entry)
 
         sorted_candidates = sorted(candidates)
         if len(sorted_candidates) > 50:
@@ -3743,10 +3782,13 @@ class ActivationProgramApp:
         entry_link_combo = ttk.Combobox(input_link_frame, textvariable=entry_link_var, width=24)
         entry_link_combo.pack(side="left", padx=(0, 4))
 
-        def _update_dialog_candidates_live():
+        def _update_dialog_candidates_live(event=None):
+            if event and hasattr(event, "keysym") and event.keysym in ("Return", "KP_Enter", "Up", "Down", "Left", "Right"):
+                return
             role_v = role_var.get().strip().lower()
-            query = entry_link_var.get().strip().lower()
+            raw_q = entry_link_var.get().strip().lower()
             filter_g = dlg_grade_filter_var.get()
+            q_tokens = raw_q.split()
 
             cand_list = []
             if role_v in ("familiar", "familias", "familia"):
@@ -3760,8 +3802,9 @@ class ActivationProgramApp:
                         name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
                         grade_str = u.get("initial_grade") or ""
                         entry = f"[{dni_str}] {name_str} ({grade_str})"
-                        if query:
-                            if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                        haystack = f"{entry} {name_str} {dni_str} {grade_str}".lower()
+                        if q_tokens:
+                            if all(t in haystack for t in q_tokens):
                                 cand_list.append(entry)
                         else:
                             cand_list.append(entry)
@@ -3772,8 +3815,9 @@ class ActivationProgramApp:
                         dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
                         name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
                         entry = f"[{dni_str}] {name_str} (Tutor)"
-                        if query:
-                            if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                        haystack = f"{entry} {name_str} {dni_str}".lower()
+                        if q_tokens:
+                            if all(t in haystack for t in q_tokens):
                                 cand_list.append(entry)
                         else:
                             cand_list.append(entry)
@@ -3784,7 +3828,9 @@ class ActivationProgramApp:
             entry_link_combo["values"] = sorted_cand
 
         dlg_grade_combo.bind("<<ComboboxSelected>>", lambda _e: _update_dialog_candidates_live())
-        entry_link_combo.bind("<KeyRelease>", lambda _e: _update_dialog_candidates_live())
+        entry_link_combo.bind("<KeyRelease>", _update_dialog_candidates_live)
+        entry_link_combo.bind("<Return>", lambda _e: _add_dialog_link())
+        entry_link_combo.bind("<KP_Enter>", lambda _e: _add_dialog_link())
 
         def _refresh_dialog_links():
             for item in tree_links.get_children():
@@ -4671,14 +4717,43 @@ class ActivationProgramApp:
             up_txt = f" (Act. {note_info.get('updated_at')})" if note_info.get("updated_at") else ""
             self.selected_note_var.set(f"{note_txt}{up_txt}")
 
+    def _select_suggestion_and_link(self) -> None:
+        if not hasattr(self, "details_suggestions_listbox"):
+            return
+        sel = self.details_suggestions_listbox.curselection()
+        if sel:
+            selected_text = self.details_suggestions_listbox.get(sel[0])
+            self.details_fam_input_var.set(selected_text)
+            if hasattr(self, "details_suggestions_frame"):
+                self.details_suggestions_frame.pack_forget()
+            self._add_detail_family_link()
+
+    def _on_candidate_key_release(self, event: tk.Event) -> None:
+        if event and hasattr(event, "keysym"):
+            if event.keysym == "Down":
+                if hasattr(self, "details_suggestions_listbox") and self.details_suggestions_listbox.size() > 0:
+                    self.details_suggestions_listbox.focus_set()
+                    self.details_suggestions_listbox.selection_clear(0, tk.END)
+                    self.details_suggestions_listbox.selection_set(0)
+                    self.details_suggestions_listbox.activate(0)
+                    return
+            elif event.keysym in ("Return", "KP_Enter"):
+                self._add_detail_family_link()
+                return
+            elif event.keysym in ("Up", "Left", "Right"):
+                return
+        self._filter_details_candidates_live()
+
     def _filter_details_candidates_live(self) -> None:
         user_id = self._last_selected_user_id
         if not user_id:
             return
         user = self._users.get(user_id, {})
         role_val = str(user.get("role") or "").strip().lower()
-        query = (getattr(self, "details_fam_input_var", None) and self.details_fam_input_var.get() or "").strip().lower()
+        raw_query = (getattr(self, "details_fam_input_var", None) and self.details_fam_input_var.get() or "").strip().lower()
         filter_grade = getattr(self, "fam_grade_filter_var", None) and self.fam_grade_filter_var.get()
+
+        query_tokens = raw_query.split()
 
         candidate_list = []
         if role_val in ("familiar", "familias", "familia"):
@@ -4692,8 +4767,9 @@ class ActivationProgramApp:
                     name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
                     grade_str = u.get("initial_grade") or ""
                     entry = f"[{dni_str}] {name_str} ({grade_str})"
-                    if query:
-                        if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                    haystack = f"{entry} {name_str} {dni_str} {grade_str}".lower()
+                    if query_tokens:
+                        if all(t in haystack for t in query_tokens):
                             candidate_list.append(entry)
                     else:
                         candidate_list.append(entry)
@@ -4704,8 +4780,9 @@ class ActivationProgramApp:
                     dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
                     name_str = f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
                     entry = f"[{dni_str}] {name_str} (Tutor)"
-                    if query:
-                        if query in entry.lower() or query in name_str.lower() or query in dni_str.lower():
+                    haystack = f"{entry} {name_str} {dni_str}".lower()
+                    if query_tokens:
+                        if all(t in haystack for t in query_tokens):
                             candidate_list.append(entry)
                     else:
                         candidate_list.append(entry)
@@ -4717,6 +4794,16 @@ class ActivationProgramApp:
 
         if hasattr(self, "details_candidate_combo"):
             self.details_candidate_combo["values"] = sorted_candidates
+
+        if hasattr(self, "details_suggestions_listbox") and hasattr(self, "details_suggestions_frame"):
+            self.details_suggestions_listbox.delete(0, tk.END)
+            if query_tokens and sorted_candidates:
+                for cand in sorted_candidates:
+                    self.details_suggestions_listbox.insert(tk.END, cand)
+                self.details_suggestions_listbox.selection_set(0)
+                self.details_suggestions_frame.pack(fill="x", pady=(4, 0))
+            else:
+                self.details_suggestions_frame.pack_forget()
 
     def _refresh_details_family_links(self, user: dict) -> None:
         if not hasattr(self, "details_family_tree"):
