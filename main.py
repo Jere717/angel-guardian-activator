@@ -73,8 +73,10 @@ def main() -> None:
 
     start_minimized = "--minimized" in sys.argv
     root = tk.Tk()
+    if start_minimized:
+        root.withdraw()
     app = ActivationProgramApp(root)
-    if start_minimized and getattr(app, "_system_tray", None) and app._system_tray.available:
+    if start_minimized:
         root.withdraw()
     root.mainloop()
 

@@ -295,6 +295,16 @@ class ActivationProgramApp:
         self.root.title(APP_TITLE)
         self.root.minsize(800, 600)
 
+        try:
+            from PIL import ImageTk
+            from activator.system_tray import SystemTray
+            icon_img = SystemTray._create_image()
+            photo_icon = ImageTk.PhotoImage(icon_img)
+            self.root.iconphoto(True, photo_icon)
+            self.root._app_window_icon = photo_icon
+        except Exception as icon_err:
+            logger.debug("No se pudo establecer el icono de ventana en Activador: %s", icon_err)
+
         self._settings = load_settings()
         self._tooltip_manager = TooltipManager(self.root)
         if self._settings.window_geometry:
