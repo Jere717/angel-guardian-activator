@@ -4,8 +4,8 @@ import sys
 
 APP_TITLE = "Angel Guardian - Activador de Usuarios"
 SETTINGS_FILE = "settings.json"
-DEFAULT_BASE_URL = "http://localhost:8000"
-DEFAULT_LOCALHOST_URL = "http://127.0.0.1:8000"
+DEFAULT_BASE_URL = "http://localhost:8717"
+DEFAULT_LOCALHOST_URL = "http://127.0.0.1:8717"
 DEFAULT_REFRESH_SECONDS = 30
 QR_SIZE = 240
 REQUEST_TIMEOUT = 8
