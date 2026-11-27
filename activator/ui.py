@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 import queue
 import subprocess
@@ -296,6 +297,9 @@ class ActivationProgramApp:
         self.root.minsize(800, 600)
 
         try:
+            if sys.platform == "win32":
+                import ctypes
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("angelguardian.activator.gui.v5")
             from PIL import ImageTk
             from activator.system_tray import SystemTray
             icon_img = SystemTray._create_image()
@@ -2414,19 +2418,22 @@ class ActivationProgramApp:
             max_years = getattr(self._settings, "school_max_years", 7)
 
             for student in selected_students:
-                current_grade = student.get("initial_grade") or "1A"
+                current_grade = str(student.get("initial_grade") or "1A").strip()
                 import re
-                match = re.match(r"^(\d+)([A-Za-z]?)$", current_grade.strip())
-                if match:
-                    year_num = int(match.group(1))
-                    letter = match.group(2)
+                year_match = re.search(r"(\d+)", current_grade)
+                if year_match:
+                    year_num = int(year_match.group(1))
+                    start, end = year_match.span()
+                    prefix = current_grade[:start]
+                    suffix = current_grade[end:]
+
                     if action == "promote":
                         if year_num >= max_years:
                             new_grade = "Egresado"
                         else:
-                            new_grade = f"{year_num + 1}{letter}"
+                            new_grade = f"{prefix}{year_num + 1}{suffix}"
                     else:
-                        new_grade = f"{year_num}{letter}"
+                        new_grade = f"{prefix}{year_num}{suffix}"
                 else:
                     new_grade = "2A" if action == "promote" else current_grade
 
@@ -2721,6 +2728,37 @@ class ActivationProgramApp:
             return
         self._refresh_create_child_candidates()
 
+def match_student_grade(user_grade: str | None, filter_grade: str | None) -> bool:
+    if not filter_grade or filter_grade in ("Todos", "TODOS", "ALL", ""):
+        return True
+    if not user_grade:
+        return False
+
+    u_str = str(user_grade).strip().upper()
+    f_str = str(filter_grade).strip().upper()
+
+    if u_str == f_str or f_str in u_str:
+        return True
+
+    import re
+    u_match = re.search(r"(\d+)", u_str)
+    f_match = re.search(r"(\d+)", f_str)
+
+    if not u_match or not f_match:
+        return f_str.lower() in u_str.lower()
+
+    if u_match.group(1) != f_match.group(1):
+        return False
+
+    u_letters = "".join(ch for ch in u_str if ch.isalpha() and ch not in ("AÑOS", "AÑO", "GRADO", "CURSO", "ER", "RO", "TO", "VO"))
+    f_letters = "".join(ch for ch in f_str if ch.isalpha() and ch not in ("AÑOS", "AÑO", "GRADO", "CURSO", "ER", "RO", "TO", "VO"))
+
+    if f_letters and u_letters:
+        return f_letters[0] == u_letters[0]
+
+    return True
+
+
     def _refresh_create_child_candidates(self) -> None:
         if not hasattr(self, "create_child_combo"):
             return
@@ -2732,7 +2770,7 @@ class ActivationProgramApp:
         for u in self._users.values():
             if str(u.get("role") or "").lower() == "estudiante":
                 u_grade = str(u.get("initial_grade") or "").strip()
-                if filter_grade and filter_grade != "Todos" and not u_grade.startswith(filter_grade.replace("° Año", "").replace(" Año", "")):
+                if not match_student_grade(u_grade, filter_grade):
                     continue
                 dni_val = u.get("dni")
                 dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
@@ -3805,7 +3843,7 @@ class ActivationProgramApp:
                 for u in self._users.values():
                     if str(u.get("role") or "").lower() in ("estudiante", "estudiantes", "alumno"):
                         u_grade = str(u.get("initial_grade") or "").strip()
-                        if filter_g and filter_g != "Todos" and not u_grade.startswith(filter_g.replace("° Año", "").replace(" Año", "")):
+                        if not match_student_grade(u_grade, filter_g):
                             continue
                         dni_val = u.get("dni")
                         dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
@@ -4770,7 +4808,7 @@ class ActivationProgramApp:
             for u in self._users.values():
                 if str(u.get("role") or "").lower() in ("estudiante", "estudiantes", "alumno"):
                     u_grade = str(u.get("initial_grade") or "").strip()
-                    if filter_grade and filter_grade != "Todos" and not u_grade.startswith(filter_grade.replace("° Año", "").replace(" Año", "")):
+                    if not match_student_grade(u_grade, filter_grade):
                         continue
                     dni_val = u.get("dni")
                     dni_str = dni_val if (dni_val and dni_val != "-") else f"ID:{u.get('user_id') or u.get('id')}"
