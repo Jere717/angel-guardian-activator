@@ -1396,10 +1396,10 @@ class ActivationProgramApp:
             row=7, column=2, sticky="w", padx=(8, 0), pady=(16, 0)
         )
 
-        self._setup_entry_placeholder(self.personal_maestros_entry, "Ej. http://192.168.1.100:8000")
-        self._setup_entry_placeholder(self.estudiantes_entry, "Ej. http://192.168.1.101:8000")
-        self._setup_entry_placeholder(self.familias_entry, "Ej. http://192.168.1.102:8000")
-        self._setup_entry_placeholder(self.server_qr_url_entry, "Ej. http://10.0.20.240:8000")
+        self._setup_entry_placeholder(self.personal_maestros_entry, "Ej. http://192.168.1.100:8717")
+        self._setup_entry_placeholder(self.estudiantes_entry, "Ej. http://192.168.1.101:8717")
+        self._setup_entry_placeholder(self.familias_entry, "Ej. http://192.168.1.102:8717")
+        self._setup_entry_placeholder(self.server_qr_url_entry, "Ej. http://10.0.20.240:8717")
         ttk.Label(conn, text="Intervalo de actualización").grid(row=3, column=0, sticky="w", pady=(8, 0))
         interval = ttk.Frame(conn, style="Panel.TFrame")
         interval.grid(row=3, column=1, columnspan=2, sticky="w", padx=(8, 0), pady=(8, 0))
@@ -2841,17 +2841,17 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
     def _profile_url(self, profile_key: str) -> str:
         if profile_key == "personal_maestros":
             url = self.personal_maestros_url_var.get().strip()
-            if url == "Ej. http://192.168.1.100:8000":
+            if url in ("Ej. http://192.168.1.100:8000", "Ej. http://192.168.1.100:8717"):
                 return ""
             return url
         if profile_key == "estudiantes":
             url = self.estudiantes_url_var.get().strip()
-            if url == "Ej. http://192.168.1.101:8000":
+            if url in ("Ej. http://192.168.1.101:8000", "Ej. http://192.168.1.101:8717"):
                 return ""
             return url
         if profile_key == "familias":
             url = self.familias_url_var.get().strip()
-            if url == "Ej. http://192.168.1.102:8000":
+            if url in ("Ej. http://192.168.1.102:8000", "Ej. http://192.168.1.102:8717"):
                 return ""
             return url
         return ""
@@ -2947,7 +2947,7 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
                 "No se pudo detectar la IP local. Asegúrate de que la computadora esté conectada a la red y vuelve a intentarlo.",
             )
             return
-        self.server_qr_url_var.set(f"http://{local_ip}:8000")
+        self.server_qr_url_var.set(f"http://{local_ip}:8717")
         self._refresh_server_qr(force=True)
 
     # -------------------- Settings --------------------
@@ -5663,7 +5663,7 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
                 self._attempt_initial_connection()
             return
 
-        discovered_url = f"http://{ip}:8000"
+        discovered_url = f"http://{ip}:8717"
         if self.use_localhost_var.get():
             self.base_url_var.set(DEFAULT_LOCALHOST_URL)
             self.api.set_base_url(DEFAULT_LOCALHOST_URL)
@@ -5699,7 +5699,7 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
         last_ip = self._settings.last_known_ip or ""
         if last_ip:
             logger.warning("Beacon not found. Trying last known IP: %s", last_ip)
-            fallback_url = f"http://{last_ip}:8000"
+            fallback_url = f"http://{last_ip}:8717"
             if self.use_localhost_var.get():
                 self.base_url_var.set(DEFAULT_LOCALHOST_URL)
                 self.api.set_base_url(DEFAULT_LOCALHOST_URL)
@@ -5722,7 +5722,7 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
         
         # Si no hay última IP, usar fallback hardcodeado
         logger.warning("Beacon not found, no last known IP. Using fallback: %s", BEACON_FALLBACK_IP)
-        fallback_url = f"http://{BEACON_FALLBACK_IP}:8000"
+        fallback_url = f"http://{BEACON_FALLBACK_IP}:8717"
         if self.use_localhost_var.get():
             self.base_url_var.set(DEFAULT_LOCALHOST_URL)
             self.api.set_base_url(DEFAULT_LOCALHOST_URL)
