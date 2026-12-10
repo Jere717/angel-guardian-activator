@@ -8,7 +8,7 @@ from PIL import Image, ImageTk
 from activator.constants import BEACON_FALLBACK_IP, QR_SIZE
 
 
-def build_server_qr_data(base_url: str, *, fallback_ip: str = BEACON_FALLBACK_IP, fallback_port: int = 8000) -> str:
+def build_server_qr_data(base_url: str, *, fallback_ip: str = BEACON_FALLBACK_IP, fallback_port: int = 8717) -> str:
     raw = str(base_url or "").strip()
     if raw:
         parsed = urlsplit(raw if "://" in raw else f"http://{raw}")

@@ -288,8 +288,41 @@ class TkLogHandler(logging.Handler):
 
 
 class ActivationProgramApp:
+    def restore_window_to_foreground(self) -> None:
+        """Restaura la ventana del Activador desminimizando y trayéndola al frente."""
+        if getattr(self, "_closing", False):
+            return
+
+        def _do_restore() -> None:
+            try:
+                self.root.deiconify()
+                self.root.state("normal")
+                self.root.lift()
+                self.root.focus_force()
+                self.root.attributes("-topmost", True)
+                self.root.after(150, lambda: self.root.attributes("-topmost", False))
+            except tk.TclError:
+                pass
+
+        try:
+            self.root.after(0, _do_restore)
+        except (tk.TclError, RuntimeError):
+            pass
+
+    def _handle_tkinter_exception(self, exc_type, exc_value, exc_traceback) -> None:
+        """Capturador global defensivo para prevenir cierres inesperados de Tkinter."""
+        logger.error("Excepción no controlada en la UI del Activador:", exc_info=(exc_type, exc_value, exc_traceback))
+        try:
+            messagebox.showwarning(
+                "Aviso del Sistema",
+                "Ocurrió un inconveniente temporal en la interfaz. El sistema continúa operando normalmente."
+            )
+        except Exception:
+            pass
+
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
+        self.root.report_callback_exception = self._handle_tkinter_exception
         self._ui_callbacks: queue.Queue[Callable[[], None]] = queue.Queue()
         self._ui_callback_job: Optional[str] = None
         self._closing = False
@@ -526,6 +559,7 @@ class ActivationProgramApp:
                 [
                     ("config", "settings", "Configuración", "Configurar conectividad y perfiles"),
                     ("activity", "audit", "Auditoría", "Consultar actividad y registros"),
+                    ("manual", "help", "Ayuda / Manual", "Abrir el manual completo de usuario y guía de administración"),
                 ],
             ),
         ]
@@ -556,7 +590,27 @@ class ActivationProgramApp:
                 self._nav_buttons[key] = btn
                 self._nav_icons[key] = icon
 
+    def _open_help_manual(self) -> None:
+        """Abre el manual de ayuda táctico en el navegador."""
+        import webbrowser
+        try:
+            docs_file = Path(__file__).resolve().parent.parent / "docs" / "index.html"
+            base_url = getattr(self._settings, "base_url", DEFAULT_BASE_URL)
+            port = "8717"
+            if base_url:
+                parts = base_url.split(":")
+                if len(parts) >= 3:
+                    port = parts[-1].split("/")[0]
+            url_http = f"http://127.0.0.1:{port}/static/help/index.html"
+            target_url = docs_file.as_uri() if docs_file.exists() else url_http
+            webbrowser.open(target_url)
+        except Exception as e:
+            logger.warning("Error abriendo el manual de ayuda: %s", e)
+
     def _show_view(self, key: str) -> None:
+        if key == "manual":
+            self._open_help_manual()
+            return
         view = self._views.get(key)
         if not view:
             return
@@ -1518,6 +1572,9 @@ class ActivationProgramApp:
         ttk.Button(row2, text="📥 Padrón CSV", style="Ghost.TButton", command=self._export_users_csv).pack(
             side="left", padx=(6, 0)
         )
+        ttk.Button(row2, text="📥 Importar CSV", style="Accent.TButton", command=self._import_users_csv).pack(
+            side="left", padx=(6, 0)
+        )
         ttk.Button(row2, text="🖨️ QRs en Lote", style="Ghost.TButton", command=self._bulk_generate_qrs_by_grade).pack(
             side="left", padx=(6, 0)
         )
@@ -2377,6 +2434,74 @@ class ActivationProgramApp:
         except Exception as e:
             messagebox.showerror("Error de Exportación", f"No se pudo guardar el archivo CSV: {e}")
 
+    def _import_users_csv(self) -> None:
+        file_path = filedialog.askopenfilename(
+            title="Importar Padrón de Alumnos/Usuarios desde CSV",
+            filetypes=[("Archivo CSV", "*.csv"), ("Todos los archivos", "*.*")]
+        )
+        if not file_path:
+            return
+
+        import csv
+        imported_count = 0
+        skipped_count = 0
+        errors = []
+
+        try:
+            with open(file_path, "r", encoding="utf-8-sig", errors="ignore") as f:
+                content = f.read()
+                delimiter = ";" if ";" in content.splitlines()[0] else ","
+                f.seek(0)
+                reader = csv.DictReader(f, delimiter=delimiter)
+
+                field_map = {}
+                if reader.fieldnames:
+                    for field in reader.fieldnames:
+                        clean_field = field.strip().lower().replace(" ", "_").replace("año", "grade").replace("curso", "grade")
+                        field_map[field] = clean_field
+
+                for row in reader:
+                    norm_row = {field_map.get(k, k.strip().lower()): v.strip() for k, v in row.items() if k}
+                    dni = norm_row.get("dni") or norm_row.get("id") or ""
+                    first_name = norm_row.get("nombre") or norm_row.get("first_name") or ""
+                    last_name = norm_row.get("apellido") or norm_row.get("last_name") or ""
+                    role = (norm_row.get("rol") or norm_row.get("role") or "estudiante").lower()
+                    grade = norm_row.get("grade") or norm_row.get("año_inicial") or norm_row.get("initial_grade") or ""
+                    rank = norm_row.get("cargo") or norm_row.get("rank") or (role.capitalize() if role != "estudiante" else "Estudiante")
+
+                    if not first_name and not last_name:
+                        skipped_count += 1
+                        continue
+
+                    payload = {
+                        "first_name": first_name,
+                        "last_name": last_name,
+                        "role": role,
+                        "initial_grade": grade,
+                        "rank": rank,
+                    }
+                    if dni:
+                        payload["dni"] = dni
+
+                    try:
+                        resp = self.api.post("/api/users", payload)
+                        if resp and resp.get("status") in ("success", 200, 201):
+                            imported_count += 1
+                        else:
+                            skipped_count += 1
+                    except Exception as err:
+                        skipped_count += 1
+                        errors.append(f"{first_name} {last_name}: {err}")
+
+            self._refresh_all()
+            msg = f"Importación finalizada:\n\n- Usuarios importados/actualizados: {imported_count}\n- Registros omitidos/fallidos: {skipped_count}"
+            if errors:
+                msg += "\n\nDetalle de primeros errores:\n" + "\n".join(errors[:3])
+            messagebox.showinfo("Carga Masiva CSV Completada", msg)
+
+        except Exception as e:
+            messagebox.showerror("Error de Importación", f"No se pudo leer el archivo CSV:\n{e}")
+
     def _bulk_promote_grades(self) -> None:
         selected_items = self.tree.selection()
         if not selected_items:
@@ -2727,37 +2852,6 @@ class ActivationProgramApp:
         if event and hasattr(event, "keysym") and event.keysym in ("Return", "KP_Enter", "Up", "Down", "Left", "Right"):
             return
         self._refresh_create_child_candidates()
-
-def match_student_grade(user_grade: str | None, filter_grade: str | None) -> bool:
-    if not filter_grade or filter_grade in ("Todos", "TODOS", "ALL", ""):
-        return True
-    if not user_grade:
-        return False
-
-    u_str = str(user_grade).strip().upper()
-    f_str = str(filter_grade).strip().upper()
-
-    if u_str == f_str or f_str in u_str:
-        return True
-
-    import re
-    u_match = re.search(r"(\d+)", u_str)
-    f_match = re.search(r"(\d+)", f_str)
-
-    if not u_match or not f_match:
-        return f_str.lower() in u_str.lower()
-
-    if u_match.group(1) != f_match.group(1):
-        return False
-
-    u_letters = "".join(ch for ch in u_str if ch.isalpha() and ch not in ("AÑOS", "AÑO", "GRADO", "CURSO", "ER", "RO", "TO", "VO"))
-    f_letters = "".join(ch for ch in f_str if ch.isalpha() and ch not in ("AÑOS", "AÑO", "GRADO", "CURSO", "ER", "RO", "TO", "VO"))
-
-    if f_letters and u_letters:
-        return f_letters[0] == u_letters[0]
-
-    return True
-
 
     def _refresh_create_child_candidates(self) -> None:
         if not hasattr(self, "create_child_combo"):
@@ -6148,7 +6242,7 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
                 suspicious_list.append(f"{uid}: Registrado sin nombre válido de usuario.")
 
         for uid, devs in user_device_map.items():
-            if len(devs) > 2:
+            if len(devs) > 1:
                 suspicious_list.append(f"{devs[0][0]} ({uid}): Múltiples celulares vinculados ({len(devs)} dispositivos).")
 
         if suspicious_list:
@@ -6169,3 +6263,34 @@ def match_student_grade(user_grade: str | None, filter_grade: str | None) -> boo
         handler.setFormatter(formatter)
         logging.getLogger().addHandler(handler)
         logging.getLogger(__name__).info("Interfaz grafica lista.")
+
+
+def match_student_grade(user_grade: str | None, filter_grade: str | None) -> bool:
+    if not filter_grade or filter_grade in ("Todos", "TODOS", "ALL", ""):
+        return True
+    if not user_grade:
+        return False
+
+    u_str = str(user_grade).strip().upper()
+    f_str = str(filter_grade).strip().upper()
+
+    if u_str == f_str or f_str in u_str:
+        return True
+
+    import re
+    u_match = re.search(r"(\d+)", u_str)
+    f_match = re.search(r"(\d+)", f_str)
+
+    if not u_match or not f_match:
+        return f_str.lower() in u_str.lower()
+
+    if u_match.group(1) != f_match.group(1):
+        return False
+
+    u_letters = "".join(ch for ch in u_str if ch.isalpha() and ch not in ("AÑOS", "AÑO", "GRADO", "CURSO", "ER", "RO", "TO", "VO"))
+    f_letters = "".join(ch for ch in f_str if ch.isalpha() and ch not in ("AÑOS", "AÑO", "GRADO", "CURSO", "ER", "RO", "TO", "VO"))
+
+    if f_letters and u_letters:
+        return f_letters[0] == u_letters[0]
+
+    return True

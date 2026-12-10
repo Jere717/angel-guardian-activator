@@ -71,14 +71,42 @@ def main() -> None:
     # Show environment info at startup
     _detect_environment()
 
+    # Soporte Nativo High-DPI para Windows 11 (Anti-borrosidad en monitores HD/4K)
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            try:
+                import ctypes
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+    from activator.single_instance import SingleInstanceGuard
     start_minimized = "--minimized" in sys.argv
     root = tk.Tk()
     if start_minimized:
         root.withdraw()
+
     app = ActivationProgramApp(root)
+
+    # Cerrojo de Instancia Única en Puerto 8718 (Fallback: 8728)
+    guard = SingleInstanceGuard(8718, fallback_port=8728, on_focus_callback=app.restore_window_to_foreground)
+    if not guard.acquire_or_focus():
+        logger.info("Instancia del Activador ya en ejecución. Enfocando ventana primaria...")
+        try:
+            root.destroy()
+        except Exception:
+            pass
+        sys.exit(0)
+
     if start_minimized:
         root.withdraw()
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        guard.release()
 
 
 if __name__ == "__main__":

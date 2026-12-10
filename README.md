@@ -86,13 +86,13 @@ y dependencias usadas en cada publicación; el proyecto aún no tiene un archivo
 El activador usa `settings.json` para recordar la URL. Si no existe, usa por defecto:
 
 ```
-http://localhost:8000
+http://localhost:8717
 ```
 
 ### Mismo PC (servidor + activador)
 Usá:
 ```
-http://localhost:8000
+http://localhost:8717
 ```
 
 ### PCs separadas (misma red)

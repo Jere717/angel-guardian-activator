@@ -54,5 +54,5 @@ FIELD_DESCRIPTIONS = {
     "FCM antiguedad": "Tiempo transcurrido desde la última actualización de FCM. Ayuda a detectar dispositivos desincronizados.",
     "FCM error": "Último error registrado al intentar enviar notificaciones push. Puede indicar problemas de conectividad o configuración.",
     "Device ID": "Identificador único del dispositivo. Se genera al activar la app por primera vez.",
-    "Dispositivos registrados": "Cantidad total de dispositivos registrados para este usuario.",
+    "Dispositivos registrados": "Cantidad total de dispositivos registrados para este usuario (Límite: 1 dispositivo activo por usuario con sustitución automática).",
 }

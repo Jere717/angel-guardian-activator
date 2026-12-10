@@ -302,7 +302,7 @@ class BeaconListener:
                         logger.debug(f"Invalid IP in beacon: {ip}")
                         continue
 
-                    logger.info(f"Beacon discovered: {ip}:{payload.get('port', 8000)}")
+                    logger.info(f"Beacon discovered: {ip}:{payload.get('port', 8717)}")
                     return ip
 
                 except socket.error as e:
