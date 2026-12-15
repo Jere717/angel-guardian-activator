@@ -5,7 +5,9 @@ echo   SISTEMA DE ACTUALIZACION REMOTA - PROGRAMA ACTIVADOR
 echo =======================================================================
 cd /d "C:\AngelGuardian\ActivationPrograma"
 
-echo [1/3] Descargando ultimos cambios desde GitHub...
+echo [1/3] Limpiando cambios locales y descargando ultimos cambios desde GitHub...
+git checkout . 2>nul
+git clean -fd 2>nul
 git pull origin main
 
 echo [2/3] Verificando entorno Python...

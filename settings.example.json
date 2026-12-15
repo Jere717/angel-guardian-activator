@@ -1,0 +1,19 @@
+{
+  "base_url": "http://127.0.0.1:8717",
+  "auth_token": "adminEscuela717_token_32chars_long",
+  "auto_refresh": false,
+  "refresh_seconds": 15,
+  "window_geometry": "1050x720",
+  "discovered_ip": "127.0.0.1",
+  "last_known_ip": "127.0.0.1",
+  "personal_maestros_url": "http://127.0.0.1:8717",
+  "estudiantes_url": "http://127.0.0.1:8717",
+  "familias_url": "http://127.0.0.1:8717",
+  "selected_server_profile": "personal_maestros",
+  "use_localhost_for_api": true,
+  "server_qr_url": "http://127.0.0.1:8717",
+  "low_resource_mode": false,
+  "institution_name": "Escuela de Agrotécnica N° 717",
+  "institution_subtitle": "Sistema Táctico de Acreditación Escolar",
+  "school_max_years": 7
+}

@@ -591,19 +591,29 @@ class ActivationProgramApp:
                 self._nav_icons[key] = icon
 
     def _open_help_manual(self) -> None:
-        """Abre el manual de ayuda táctico en el navegador."""
+        """Abre el manual de ayuda táctico del Activador en el navegador (msedge/chrome) sin requerir servidor activo."""
         import webbrowser
+        import os
         try:
             docs_file = Path(__file__).resolve().parent.parent / "docs" / "index.html"
             base_url = getattr(self._settings, "base_url", DEFAULT_BASE_URL)
             port = "8717"
-            if base_url:
-                parts = base_url.split(":")
-                if len(parts) >= 3:
-                    port = parts[-1].split("/")[0]
-            url_http = f"http://127.0.0.1:{port}/static/help/index.html"
-            target_url = docs_file.as_uri() if docs_file.exists() else url_http
-            webbrowser.open(target_url)
+            if base_url and ":" in base_url:
+                try:
+                    port = base_url.split(":")[-1].split("/")[0]
+                except Exception:
+                    pass
+            url_http = f"http://127.0.0.1:{port}/static/activator_help/index.html"
+            target = docs_file.as_uri() if docs_file.exists() else url_http
+
+            if sys.platform == "win32":
+                res = os.system(f'start msedge "{target}" 2>nul')
+                if res != 0:
+                    res = os.system(f'start chrome "{target}" 2>nul')
+                if res != 0:
+                    os.system(f'start "" "{url_http}" 2>nul')
+            else:
+                webbrowser.open(target)
         except Exception as e:
             logger.warning("Error abriendo el manual de ayuda: %s", e)
 
