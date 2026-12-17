@@ -71,17 +71,27 @@ def main() -> None:
     # Show environment info at startup
     _detect_environment()
 
-    # Soporte Nativo High-DPI para Windows 11 (Anti-borrosidad en monitores HD/4K)
+    try:
+        from activator.dependency_guard import ensure_dependencies
+        ensure_dependencies()
+    except Exception as exc:
+        logger.warning("Auto-diagnóstico de dependencias omitido por error: %s", exc)
+
+    # Soporte Nativo High-DPI V2 para Windows 11/10 (Anti-borrosidad en monitores HD/4K)
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_ssize_t(-2))
         except Exception:
             try:
                 import ctypes
-                ctypes.windll.user32.SetProcessDPIAware()
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
             except Exception:
-                pass
+                try:
+                    import ctypes
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
 
     from activator.single_instance import SingleInstanceGuard
     start_minimized = "--minimized" in sys.argv

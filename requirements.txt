@@ -5,3 +5,4 @@ tzdata
 pystray
 sqlalchemy
 psycopg2-binary
+pywin32; sys_platform == 'win32'

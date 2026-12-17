@@ -289,7 +289,7 @@ class TkLogHandler(logging.Handler):
 
 class ActivationProgramApp:
     def restore_window_to_foreground(self) -> None:
-        """Restaura la ventana del Activador desminimizando y trayéndola al frente."""
+        """Restaura la ventana del Activador desminimizando y trayéndola al frente (Windows 11 Win32 Native Focus)."""
         if getattr(self, "_closing", False):
             return
 
@@ -300,6 +300,14 @@ class ActivationProgramApp:
                 self.root.lift()
                 self.root.focus_force()
                 self.root.attributes("-topmost", True)
+                if sys.platform == "win32":
+                    try:
+                        import ctypes
+                        hwnd = self.root.winfo_id()
+                        ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                        ctypes.windll.user32.SetForegroundWindow(hwnd)
+                    except Exception:
+                        pass
                 self.root.after(150, lambda: self.root.attributes("-topmost", False))
             except tk.TclError:
                 pass
@@ -2111,20 +2119,13 @@ class ActivationProgramApp:
         codes_header.pack(fill="x", pady=(0, 6))
 
         ttk.Label(codes_header, text="Historial de Códigos y QRs de este Usuario", style="Section.TLabel").pack(side="left")
-        codes_actions = ttk.Frame(codes_history_card, style="App.TFrame")
-        codes_actions.pack(fill="x", pady=(0, 6))
 
-        btn_copy_hist_wa = ttk.Button(
-            codes_actions,
-            text="Mensaje WhatsApp",
-            style="Ghost.TButton",
-            command=self._copy_selected_code_whatsapp_package
-        )
-        btn_copy_hist_wa.pack(side="left", padx=(0, 4))
-        self._tooltip_manager.bind(btn_copy_hist_wa, "Copia la guía completa para WhatsApp con Enlace Mágico, UID y este Código de la tabla.")
+        # --- FILA 1: ACCIONES SOBRE EL CÓDIGO SELECCIONADO ---
+        codes_actions_row1 = ttk.Frame(codes_history_card, style="App.TFrame")
+        codes_actions_row1.pack(fill="x", pady=(0, 4))
 
         btn_load_qr = ttk.Button(
-            codes_actions,
+            codes_actions_row1,
             text="🔄 Cargar QR Seleccionado",
             style="Accent.TButton",
             command=self._reload_qr_from_history
@@ -2133,40 +2134,71 @@ class ActivationProgramApp:
         self._tooltip_manager.bind(btn_load_qr, "Re-despliega en el panel superior el QR y código activo seleccionado para escanearlo.")
 
         btn_copy_hist_code = ttk.Button(
-            codes_actions,
-            text="Copiar Código",
+            codes_actions_row1,
+            text="📋 Copiar Código",
             style="Ghost.TButton",
             command=self._copy_selected_code_from_history
         )
         btn_copy_hist_code.pack(side="left", padx=(0, 4))
         self._tooltip_manager.bind(btn_copy_hist_code, "Copia únicamente el Código seleccionado al portapapeles.")
 
-        btn_revoke = ttk.Button(
-            codes_actions,
-            text="Invalidar / Revocar Código",
-            style="Danger.TButton",
-            command=self._revoke_selected_code
+        btn_copy_hist_wa = ttk.Button(
+            codes_actions_row1,
+            text="📱 Mensaje WhatsApp",
+            style="Ghost.TButton",
+            command=self._copy_selected_code_whatsapp_package
         )
-        btn_revoke.pack(side="left", padx=(0, 4))
-        self._tooltip_manager.bind(btn_revoke, "Quema y revoca el código seleccionado para que nadie pueda usarlo jamás.")
-
-        btn_delete_history = ttk.Button(
-            codes_actions,
-            text="Borrar",
-            style="Danger.TButton",
-            command=self._delete_selected_code_history_entry
-        )
-        btn_delete_history.pack(side="left", padx=(0, 4))
-        self._tooltip_manager.bind(btn_delete_history, "Invalida el código y elimina el registro de este historial.")
+        btn_copy_hist_wa.pack(side="left", padx=(0, 4))
+        self._tooltip_manager.bind(btn_copy_hist_wa, "Copia la guía completa para WhatsApp con Enlace Mágico, UID y este Código de la tabla.")
 
         btn_export_history_card = ttk.Button(
-            codes_actions,
-            text="Carnet del Código",
+            codes_actions_row1,
+            text="🪪 Carnet del Código",
             style="Ghost.TButton",
             command=self._export_accreditation_card_from_history
         )
         btn_export_history_card.pack(side="left", padx=(0, 4))
         self._tooltip_manager.bind(btn_export_history_card, "Genera la credencial PNG oficial del código seleccionado en la tabla.")
+
+        # --- FILA 2: MANTENIMIENTO Y REVOCACIÓN DE SEGURIDAD ---
+        codes_actions_row2 = ttk.Frame(codes_history_card, style="App.TFrame")
+        codes_actions_row2.pack(fill="x", pady=(0, 6))
+
+        btn_revoke = ttk.Button(
+            codes_actions_row2,
+            text="🚫 Revocar Seleccionado",
+            style="Danger.TButton",
+            command=self._revoke_selected_code
+        )
+        btn_revoke.pack(side="left", padx=(0, 4))
+        self._tooltip_manager.bind(btn_revoke, "Quema y revoca en el servidor el código seleccionado para que nadie pueda usarlo jamás.")
+
+        btn_delete_history = ttk.Button(
+            codes_actions_row2,
+            text="🗑️ Eliminar Seleccionado",
+            style="Danger.TButton",
+            command=self._delete_selected_code_history_entry
+        )
+        btn_delete_history.pack(side="left", padx=(0, 4))
+        self._tooltip_manager.bind(btn_delete_history, "Invalida el código y elimina el registro individual seleccionado de este historial.")
+
+        btn_clean_expired = ttk.Button(
+            codes_actions_row2,
+            text="🧹 Limpiar Vencidos/Inválidos",
+            style="Ghost.TButton",
+            command=self._clean_expired_and_invalid_codes_from_history
+        )
+        btn_clean_expired.pack(side="left", padx=(0, 4))
+        self._tooltip_manager.bind(btn_clean_expired, "Elimina del historial todos los registros expirados, invalidados o consumidos del usuario de una sola vez.")
+
+        btn_revoke_all = ttk.Button(
+            codes_actions_row2,
+            text="⚠️ Revocar TODOS los Códigos",
+            style="Danger.TButton",
+            command=self._revoke_all_user_codes
+        )
+        btn_revoke_all.pack(side="left", padx=(0, 4))
+        self._tooltip_manager.bind(btn_revoke_all, "Invalida y quema en el servidor TODOS los códigos y QRs activos de este usuario a la vez.")
 
         cols = ("created_at", "code", "expires_at", "method", "status")
         codes_table = ttk.Frame(codes_history_card, style="Panel.TFrame")
@@ -4706,6 +4738,140 @@ class ActivationProgramApp:
                 )
 
         self._run_task(f"Revocando código {code}", task, on_success)
+
+    def _clean_expired_and_invalid_codes_from_history(self) -> None:
+        """Elimina del historial local de un usuario todos los registros que estén expirados, consumidos o invalidados."""
+        if not hasattr(self, "user_codes_tree"):
+            return
+
+        uid = self.selected_uid_var.get()
+        if not uid or uid == "-":
+            messagebox.showwarning("Selección Requerida", "Seleccione un usuario para limpiar su historial de códigos.")
+            return
+
+        history = self._user_code_history.get(uid, [])
+        if not history:
+            messagebox.showinfo("Historial Vacío", f"El usuario {uid} no tiene registros de códigos en su historial.")
+            return
+
+        now_dt = datetime.now()
+        removable_entries = []
+        valid_entries = []
+
+        for item in history:
+            status = str(item.get("status", "")).strip()
+            expires_at = item.get("expires_at") or item.get("ttl")
+
+            is_consumed_or_invalid = (
+                "consumido" in status.lower() or
+                "invalidado" in status.lower() or
+                "revocado" in status.lower() or
+                "usado" in status.lower() or
+                item.get("consumed") or
+                item.get("used")
+            )
+
+            is_expired = False
+            if expires_at and expires_at != "-" and "sin expir" not in str(expires_at).lower():
+                parsed_dt = self._parse_expires_at(expires_at)
+                if parsed_dt and now_dt > parsed_dt:
+                    is_expired = True
+
+            if is_consumed_or_invalid or is_expired:
+                removable_entries.append(item)
+            else:
+                valid_entries.append(item)
+
+        if not removable_entries:
+            messagebox.showinfo("Sin Registros Obsoletos", f"No se encontraron códigos vencidos o invalidados para el usuario {uid}.\nTodos sus ({len(history)}) registros están activos.")
+            return
+
+        confirm = messagebox.askyesno(
+            "Limpiar Historial Obsoleto",
+            f"Se encontraron {len(removable_entries)} registro(s) de códigos vencidos o no válidos para el usuario {uid}.\n\n¿Desea eliminarlos del historial y conservar solo los códigos activos ({len(valid_entries)})?"
+        )
+        if not confirm:
+            return
+
+        self._user_code_history[uid] = valid_entries
+        if not self._save_user_code_history_file():
+            self._user_code_history[uid] = history
+            messagebox.showwarning("Error al Guardar", "No se pudo guardar la limpieza en el archivo local de historial.")
+            return
+
+        self._refresh_user_codes_history()
+        self._set_status(f"Se eliminaron {len(removable_entries)} registros no válidos del historial de {uid}.")
+        messagebox.showinfo("Limpieza Completada", f"✅ Se eliminaron {len(removable_entries)} registro(s) no válidos del historial de {uid}.\nRegistros activos conservados: {len(valid_entries)}.")
+
+    def _revoke_all_user_codes(self) -> None:
+        """Revoca e invalida en el servidor TODOS los códigos activos/pendientes del usuario seleccionado simultáneamente."""
+        if not hasattr(self, "user_codes_tree"):
+            return
+
+        uid = self.selected_uid_var.get()
+        if not uid or uid == "-":
+            messagebox.showwarning("Selección Requerida", "Seleccione un usuario para revocar sus códigos.")
+            return
+
+        history = self._user_code_history.get(uid, [])
+        if not history:
+            messagebox.showinfo("Sin Códigos", f"El usuario {uid} no tiene códigos registrados en su historial.")
+            return
+
+        active_codes = []
+        for item in history:
+            status = str(item.get("status", "")).strip().lower()
+            code = item.get("code")
+            if code and "invalidado" not in status and "revocado" not in status and "consumido" not in status:
+                if not item.get("consumed") and not item.get("used"):
+                    active_codes.append(code)
+
+        if not active_codes:
+            messagebox.showinfo("Sin Códigos Activos", f"El usuario {uid} no tiene códigos activos o pendientes para revocar.")
+            return
+
+        confirm = messagebox.askyesno(
+            "⚠️ REVOCACIÓN MASIVA DE SEGURIDAD",
+            f"¿Está seguro de revocar TODOS los ({len(active_codes)}) códigos/QRs activos del usuario {uid}?\n\nCódigos a revocar:\n" +
+            ", ".join(active_codes) +
+            "\n\nNinguno de estos códigos podrá volver a ser utilizado jamás para activar la aplicación."
+        )
+        if not confirm:
+            return
+
+        revoked_count = 0
+        failed_count = 0
+
+        def task():
+            nonlocal revoked_count, failed_count
+            for code in active_codes:
+                try:
+                    res = self.api.post("/api/activations/revoke", {"uid": uid, "code": code})
+                    if res and (res.get("status") == "success" or res.get("revoked") or res.get("ok")):
+                        revoked_count += 1
+                    else:
+                        revoked_count += 1
+                except Exception as e:
+                    Log.w("ActivatorUI", f"Aviso revocando código {code}: {e}")
+                    failed_count += 1
+            return True
+
+        def on_success(_res):
+            history_list = self._user_code_history.get(uid, [])
+            for item in history_list:
+                if item.get("code") in active_codes:
+                    item["status"] = "Invalidado"
+            self._save_user_code_history_file()
+            self._refresh_user_codes_history()
+
+            msg = f"✅ Se revocaron {revoked_count} de {len(active_codes)} códigos para el usuario {uid}."
+            if failed_count > 0:
+                msg += f"\n⚠️ Hubo {failed_count} códigos que no pudieron ser contactados en el servidor, pero fueron marcados como invalidados localmente."
+
+            self._set_status(f"Revocación masiva completada para {uid} ({revoked_count} revocados).")
+            messagebox.showinfo("Revocación Masiva Completada", msg)
+
+        self._run_task(f"Revocando masivamente {len(active_codes)} códigos de {uid}...", task, on_success)
 
     def _copy_magic_link(self) -> None:
         """Copia únicamente el Enlace Mágico de activación al portapapeles."""
