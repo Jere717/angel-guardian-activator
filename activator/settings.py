@@ -31,6 +31,7 @@ class AppSettings:
     institution_name: str = "Escuela de Agrotécnica N° 717"
     institution_subtitle: str = "Sistema Táctico de Acreditación Escolar"
     school_max_years: int = 7
+    last_backup_at: str = ""
     configuration_issues: list[str] = field(default_factory=list)
 
 
@@ -148,8 +149,21 @@ def load_settings() -> AppSettings:
         institution_name=str(data.get("institution_name", "Escuela de Agrotécnica N° 717")),
         institution_subtitle=str(data.get("institution_subtitle", "Sistema Táctico de Acreditación Escolar")),
         school_max_years=school_max_years,
+        last_backup_at=str(data.get("last_backup_at") or ""),
         configuration_issues=configuration_issues,
     )
+
+    # Auto-reparación atómica: Si faltaban claves en settings.json local, re-guardar para autocompletar
+    default_keys = set(AppSettings.__dataclass_fields__.keys()) - {"configuration_issues"}
+    missing_keys = default_keys - set(data.keys())
+    if missing_keys and settings_path.exists():
+        try:
+            save_settings(settings)
+            logger.info("Auto-completadas %d claves faltantes en %s", len(missing_keys), settings_path.name)
+        except Exception:
+            pass
+
+    return settings
 
 
 def save_settings(settings: AppSettings) -> None:

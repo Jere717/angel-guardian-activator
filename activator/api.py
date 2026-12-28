@@ -126,7 +126,7 @@ class ApiClient:
     def delete_family_link(self, user_id: int, linked_user_id: int) -> dict:
         return self.delete(f"/api/users/{user_id}/family/{linked_user_id}")
 
-    def test_connection(self) -> None:
+    def test_connection(self) -> dict:
         with self._session_lock:
             response = self.session.get(
                 self._api_url("/api/v1/status"),
@@ -137,6 +137,30 @@ class ApiClient:
         data = result.get("data")
         if not isinstance(data, dict) or not isinstance(data.get("version"), str):
             raise RuntimeError("Respuesta invalida (formato de estado del servidor).")
+        return data
+
+    def download_system_backup(self, destination_path: str) -> str:
+        with self._session_lock:
+            resp = self.session.get(
+                self._api_url("/api/v1/system/backup"),
+                timeout=REQUEST_TIMEOUT * 4,
+                allow_redirects=False,
+                stream=True,
+            )
+        if resp.status_code >= 400:
+            message = "Error en el servidor al solicitar el respaldo."
+            try:
+                err_data = resp.json()
+                message = err_data.get("detail", err_data.get("message", message))
+            except Exception:
+                pass
+            raise RuntimeError(f"HTTP {resp.status_code}: {message}")
+
+        with open(destination_path, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if chunk:
+                    f.write(chunk)
+        return destination_path
 
     @staticmethod
     def _parse_response(resp: requests.Response) -> dict:
