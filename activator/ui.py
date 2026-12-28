@@ -47,6 +47,20 @@ def _is_https_url(value: str) -> bool:
         return False
 
 
+def _parse_backup_dt(raw):
+    from datetime import datetime, timezone
+    if not raw:
+        return None
+    try:
+        raw = raw.strip()
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 class TooltipManager:
     """Reusable tooltip manager that keeps a single Toplevel alive."""
 
@@ -517,7 +531,7 @@ class ActivationProgramApp:
             except Exception:
                 days = 999
 
-        if days < 30:
+        if days < 30 or not getattr(self, "_server_backup_checked", False):
             if hasattr(self, "_backup_banner_frame"):
                 self._backup_banner_frame.pack_forget()
             return
@@ -2677,10 +2691,6 @@ class ActivationProgramApp:
                         self._format_timestamp_local(u.get("activated_at")),
                         u.get("uid", "-")
                     ])
-            self._settings.last_backup_at = datetime.now(timezone.utc).isoformat()
-            save_settings(self._settings)
-            if hasattr(self, "_backup_banner_frame"):
-                self._backup_banner_frame.pack_forget()
             messagebox.showinfo("Exportación Completada", f"Padrón de {len(export_list)} usuarios exportado exitosamente a:\n{dest_path}")
         except Exception as e:
             messagebox.showerror("Error de Exportación", f"No se pudo guardar el archivo CSV: {e}")
@@ -3827,15 +3837,21 @@ class ActivationProgramApp:
                 "API disponible. Si una operación posterior falla, revisa su detalle y "
                 "no la repitas sin confirmar el resultado."
             )
-            if isinstance(data, dict) and data.get("last_backup_at"):
-                remote = str(data["last_backup_at"])
-                local = self._settings.last_backup_at or ""
-                if remote > local:  # ISO 8601 en UTC se compara como texto
-                    self._settings.last_backup_at = remote
+            if isinstance(data, dict):
+                self._server_backup_checked = True
+                remote_dt = _parse_backup_dt(str(data.get("last_backup_at") or ""))
+                local_dt = _parse_backup_dt(self._settings.last_backup_at)
+                if remote_dt and (local_dt is None or remote_dt > local_dt):
+                    self._settings.last_backup_at = remote_dt.isoformat()
                     try:
                         save_settings(self._settings)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("No se pudo guardar last_backup_at en settings.json: %s", exc)
+                if hasattr(self, "_backup_banner_frame"):
+                    try:
+                        self._check_and_render_backup_banner()
+                    except Exception as exc:
+                        logger.warning("No se pudo actualizar el cartel de respaldo: %s", exc)
 
                 # Extraer estado de la Nube PHP enviado por el Servidor Central
                 hosting_sync = data.get("hosting_sync")
